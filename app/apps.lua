@@ -7,4 +7,6 @@ return {
  { name = "NAS Pessoal", file = "nas_pessoal.lua", desc = "Servidor de arquivos pela Rede Local", cat = "Rede", ver = "1.1" },
  { name = "Cliente NAS", file = "cliente_nas.lua", desc = "Cliente de arquivos pela Rede Local", cat = "Rede", ver = "1.0" },
  { name = "Fuga Radiação", file = "fuga_radiacao.lua", desc = "Fuga de radiacao 2D com escudos e recorde", cat = "Jogos", ver = "1.3" },
+ { name = "drive Nitro", file = "drive_nitro.lua", desc = "Armazenamento de arquivos por computador", cat = "ferramentas", ver = "1.0" },
+{ name = "drive Cliente", file = "drive_cliente.lua", desc = "Baixa e envia arquivos do Drive Nitro", cat = "ferramentas", ver = "1.0" },
 }
