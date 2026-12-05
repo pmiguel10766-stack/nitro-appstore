@@ -1,6 +1,6 @@
 -- name: NINA
 -- desc: Chatbot didatico de Markov (aprende com seus textos)
--- ver: 1.1
+-- ver: 1.2
 -- LIMITES:
 -- - Nao e uma IA de verdade: nao entende o significado. Gera frases pela ordem das palavras que aprendeu.
 -- - Aprende so com o que esta em /Download/nina/ e com o que voce digita.
@@ -604,6 +604,24 @@ return {
         return "Aprendido."
       end
       return "Nao aprendido: " .. msg .. "."
+    end,
+
+    -- /nina recarrega: le de novo os arquivos de /Download/nina/treino/
+    recarrega = function(args, nitro)
+      local lidos = carregarTudo(nitro)
+      return "Treino recarregado: " .. tostring(lidos) .. " arquivo(s), " .. tostring(estado.totalPalavras) .. " palavras."
+    end,
+
+    -- /nina esquece: apaga memoria.txt e mantem so o treino
+    esquece = function(args, nitro)
+      esquecerTudo(nitro)
+      return "Memoria apagada. Grafo com " .. tostring(estado.totalPalavras) .. " palavras (so o treino)."
+    end,
+
+    -- /nina status: mostra os numeros do grafo e da memoria
+    status = function(args, nitro)
+      garantirCarregado(nitro)
+      return "Palavras no grafo: " .. tostring(estado.totalPalavras) .. " | Frases na memoria: " .. tostring(#estado.memoria) .. " | Memoria: " .. tostring(estado.memoriaBytes) .. " bytes"
     end,
   },
 }
