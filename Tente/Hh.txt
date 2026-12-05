@@ -1,0 +1,185 @@
+O computador é uma máquina utilizada para processar informações.
+
+O computador recebe dados e transforma esses dados em resultados.
+
+Um computador possui hardware e software.
+
+O hardware representa as partes físicas do computador.
+
+O software representa os programas utilizados no computador.
+
+O processador é uma das partes mais importantes do computador.
+
+O processador executa instruções e realiza cálculos.
+
+A memória RAM armazena temporariamente os dados utilizados pelo computador.
+
+O armazenamento guarda arquivos e programas.
+
+O disco rígido permite armazenar grandes quantidades de informações.
+
+O SSD oferece armazenamento rápido para o computador.
+
+O teclado permite inserir textos e comandos.
+
+O mouse permite controlar o ponteiro na tela.
+
+O monitor apresenta informações ao usuário.
+
+O sistema operacional controla o funcionamento do computador.
+
+O sistema operacional administra os recursos do hardware.
+
+O sistema operacional permite executar programas.
+
+O Windows é um sistema operacional desenvolvido pela Microsoft.
+
+O Linux é um sistema operacional conhecido pela sua flexibilidade.
+
+O Android é um sistema operacional utilizado em dispositivos móveis.
+
+O sistema operacional organiza arquivos e pastas.
+
+Os arquivos armazenam informações importantes.
+
+As pastas ajudam a organizar os arquivos.
+
+Um programa é um conjunto de instruções executadas pelo computador.
+
+A programação permite criar programas e sistemas.
+
+A linguagem de programação define como as instruções são escritas.
+
+Python é uma linguagem de programação popular.
+
+Python possui uma sintaxe simples e fácil de compreender.
+
+JavaScript é utilizado principalmente no desenvolvimento de páginas web.
+
+A linguagem Java permite desenvolver diferentes tipos de aplicações.
+
+A linguagem C é utilizada em sistemas e programas de baixo nível.
+
+O código representa as instruções escritas pelo programador.
+
+O programador escreve código para resolver problemas.
+
+O código precisa seguir regras específicas.
+
+Essas regras são chamadas de sintaxe.
+
+Um erro de sintaxe pode impedir a execução de um programa.
+
+A depuração permite encontrar e corrigir erros no código.
+
+Um algoritmo representa uma sequência organizada de instruções.
+
+O algoritmo recebe informações e produz resultados.
+
+A lógica de programação ajuda a construir algoritmos.
+
+Uma variável armazena um valor durante a execução de um programa.
+
+Uma variável pode armazenar números e textos.
+
+As condições permitem tomar decisões dentro de um programa.
+
+Os comandos de repetição executam instruções várias vezes.
+
+As funções organizam partes reutilizáveis do código.
+
+Uma função pode receber dados e retornar resultados.
+
+Os bancos de dados armazenam informações organizadas.
+
+Um banco de dados pode armazenar nomes e registros.
+
+O SQL permite consultar e modificar dados.
+
+A internet conecta computadores em diferentes lugares.
+
+A rede permite compartilhar informações.
+
+Um servidor fornece serviços para outros computadores.
+
+Um cliente solicita informações de um servidor.
+
+O endereço IP identifica um dispositivo em uma rede.
+
+O roteador encaminha dados entre redes.
+
+O navegador permite acessar páginas da internet.
+
+Um site pode apresentar textos e imagens.
+
+O HTML organiza o conteúdo de uma página.
+
+O CSS controla a aparência de uma página.
+
+O JavaScript adiciona interatividade às páginas.
+
+O desenvolvimento web utiliza diferentes tecnologias.
+
+A segurança digital protege arquivos e informações.
+
+Uma senha forte ajuda a proteger uma conta.
+
+O antivírus identifica ameaças digitais.
+
+O firewall controla conexões de rede.
+
+A atualização corrige problemas e melhora a segurança.
+
+O backup cria uma cópia dos arquivos importantes.
+
+A cópia de segurança ajuda a recuperar informações.
+
+A programação também pode automatizar tarefas.
+
+A automação reduz atividades repetitivas.
+
+Um script executa comandos automaticamente.
+
+O terminal permite executar comandos no sistema operacional.
+
+O Linux possui diferentes distribuições.
+
+O Ubuntu é uma distribuição baseada em Linux.
+
+O Windows possui uma interface gráfica.
+
+A interface gráfica facilita a utilização do computador.
+
+O sistema operacional gerencia processos e memória.
+
+Os processos representam programas em execução.
+
+O computador precisa de energia para funcionar.
+
+O hardware depende de componentes eletrônicos.
+
+O software depende de instruções para funcionar.
+
+A programação conecta ideias e tecnologia.
+
+A tecnologia transforma a maneira como as pessoas trabalham.
+
+Os computadores são utilizados em escolas e empresas.
+
+Os sistemas operacionais facilitam o uso dos computadores.
+
+A programação permite desenvolver novas soluções.
+
+O conhecimento em informática ajuda a resolver problemas.
+
+Aprender programação exige prática e dedicação.
+
+A prática melhora a capacidade de escrever código.
+
+O código bem organizado facilita a manutenção.
+
+A tecnologia continua evoluindo.
+
+Os computadores estão cada vez mais presentes na sociedade.
+
+A programação é uma ferramenta importante para o futuro.
