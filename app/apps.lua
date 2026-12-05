@@ -9,4 +9,5 @@ return {
  { name = "Fuga Radiação", file = "fuga_radiacao.lua", desc = "Fuga de radiacao 2D com escudos e recorde", cat = "Jogos", ver = "1.3" },
  { name = "drive Nitro", file = "drive_nitro.lua", desc = "Armazenamento de arquivos por computador", cat = "ferramentas", ver = "1.0" },
 { name = "drive Cliente", file = "drive_cliente.lua", desc = "Baixa e envia arquivos do Drive Nitro", cat = "ferramentas", ver = "1.0" },
+ { name = "NINA", file = "nina.lua", desc = "Chatbot didatico de Markov", cat = "educacao", ver = "1.1" },
 }
