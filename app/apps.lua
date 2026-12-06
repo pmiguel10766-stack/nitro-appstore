@@ -10,5 +10,5 @@ return {
  { name = "drive Nitro", file = "drive_nitro.lua", desc = "Armazenamento de arquivos por computador", cat = "ferramentas", ver = "1.0" },
 { name = "drive Cliente", file = "drive_cliente.lua", desc = "Baixa e envia arquivos do Drive Nitro", cat = "ferramentas", ver = "1.0" },
  { name = "NINA", file = "nina.lua", desc = "Chatbot didatico de Markov", cat = "educacao", ver = "1.2" },
-  { name = "NitroSnap", file = "NitroSnap.lua", desc = "Backup de arquivos do usuario e verificacao do sistema", cat = "ferramentas", ver = "1.0" },
+  { name = "NitroSnap", file = "NitroSnap.lua", desc = "Backup de arquivos do usuario e verificacao do sistema", cat = "ferramentas", ver = "1.1" },
 }
