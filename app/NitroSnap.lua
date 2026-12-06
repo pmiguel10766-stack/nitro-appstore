@@ -11,38 +11,65 @@ local MAX_FILE_SIZE = 65536
 local SNAP_ROOT = "/Download/snapshot"
 local KEEP_COUNT = 3
 local LOG_MAX = 120
-local VIEW_W = 58
-local LOG_Y = 6
-local LOG_H = 12
 
 local state = {
   initDone = false,
   lastSnap = "nenhum",
   selBtn = 1,
   scroll = 0,
+  viewW = 58,
+  logH = 12,
+  ox = 1,
+  oy = 1,
   logs = {
     { text = "NitroSnap pronto. Selecione uma acao.", color = "dim" }
   }
 }
 
+-- Calcula origem e area util dentro da borda da janela
+local function getBounds(self)
+  local wx = self.x or self.wx or self.ox
+  local wy = self.y or self.wy or self.oy
+  local w = self.w or 60
+  local h = self.h or 20
+  local ox, oy, iw, ih
+  if wx and wy then
+    ox = wx + 1
+    oy = wy + 1
+    iw = math.max(20, w - 2)
+    ih = math.max(10, h - 2)
+  else
+    ox = 1
+    oy = 1
+    iw = w
+    ih = h
+  end
+  state.ox = ox
+  state.oy = oy
+  state.viewW = iw
+  state.logH = math.max(4, ih - 6)
+  return ox, oy, iw, ih
+end
+
 -- Adiciona linha ao log com quebra automatica de largura
 local function addLog(msg, colorKey)
   local s = tostring(msg or "")
   local ck = colorKey or "text"
+  local vw = state.viewW
   if #s == 0 then
     table.insert(state.logs, { text = "", color = ck })
   else
     local pos = 1
     while pos <= #s do
-      local part = string.sub(s, pos, pos + VIEW_W - 1)
+      local part = string.sub(s, pos, pos + vw - 1)
       table.insert(state.logs, { text = part, color = ck })
-      pos = pos + VIEW_W
+      pos = pos + vw
     end
   end
   while #state.logs > LOG_MAX do
     table.remove(state.logs, 1)
   end
-  local maxScroll = #state.logs - LOG_H
+  local maxScroll = #state.logs - state.logH
   if maxScroll < 0 then
     maxScroll = 0
   end
@@ -231,7 +258,6 @@ local function runVerify(nitro)
   local bootData = safeRead(nitro, "/nitro/boot.lua")
   local sysEntries = safeList(nitro, "/nitro/sys")
 
-  -- Se nenhuma leitura em /init.lua ou /nitro funcionar, a API esta bloqueando o acesso
   if initData == nil and bootData == nil and sysEntries == nil then
     local msg = "Verificacao indisponivel: API restrita nao permite ler /init.lua nem /nitro."
     addLog(msg, "warn")
@@ -334,28 +360,32 @@ return {
 
   body = function(self, nitro)
     local c = nitro.colors
+    local ox, oy, iw, ih = getBounds(self)
+
     if not state.initDone then
       refreshLastSnap(nitro)
       state.initDone = true
     end
 
-    -- Fundo geral
-    nitro.rect(1, 1, self.w, self.h, c.bg)
+    -- Fundo interno da janela
+    nitro.rect(ox, oy, iw, ih, c.bg)
 
     -- Cabecalho com nome do app e ultimo snapshot
-    nitro.rect(1, 1, self.w, 2, c.panel)
-    nitro.put(2, 1, "NitroSnap v1.0", c.accent, c.panel, 24)
-    nitro.put(28, 1, "Ultimo: " .. state.lastSnap, c.text, c.panel, 31)
-    nitro.put(2, 2, "Backup /cfg e /apps | Verificacao do sistema", c.dim, c.panel, 56)
+    nitro.rect(ox, oy, iw, 2, c.panel)
+    nitro.put(ox + 1, oy, "NitroSnap v1.0", c.accent, c.panel, 22)
+    nitro.put(ox + 24, oy, "Ultimo: " .. state.lastSnap, c.text, c.panel, iw - 25)
+    nitro.put(ox + 1, oy + 1, "Backup /cfg e /apps | Verificacao do sistema", c.dim, c.panel, iw - 2)
 
     -- Barra de botoes
-    drawBtn(nitro, 2, 4, "[Verificar]", state.selBtn == 1)
-    drawBtn(nitro, 15, 4, "[Snapshot]", state.selBtn == 2)
-    drawBtn(nitro, 27, 4, "[Limpar antigos]", state.selBtn == 3)
+    local btnY = oy + 3
+    drawBtn(nitro, ox + 1, btnY, "[Verificar]", state.selBtn == 1)
+    drawBtn(nitro, ox + 14, btnY, "[Snapshot]", state.selBtn == 2)
+    drawBtn(nitro, ox + 26, btnY, "[Limpar antigos]", state.selBtn == 3)
 
     -- Area de log com rolagem
-    nitro.rect(2, LOG_Y, VIEW_W, LOG_H, c.panel)
-    local maxScroll = #state.logs - LOG_H
+    local logY = oy + 5
+    nitro.rect(ox, logY, iw, state.logH, c.panel)
+    local maxScroll = #state.logs - state.logH
     if maxScroll < 0 then
       maxScroll = 0
     end
@@ -363,16 +393,16 @@ return {
       state.scroll = maxScroll
     end
 
-    for row = 1, LOG_H do
+    for row = 1, state.logH do
       local entry = state.logs[state.scroll + row]
       if entry then
         local col = c[entry.color] or c.text
-        nitro.put(2, LOG_Y + row - 1, entry.text, col, c.panel, VIEW_W)
+        nitro.put(ox + 1, logY + row - 1, entry.text, col, c.panel, iw - 2)
       end
     end
 
     -- Rodape com atalhos de teclado
-    nitro.put(2, 19, "Setas: rolar/selecionar | Enter: executar | Esc: sair", c.dim, c.bg, VIEW_W)
+    nitro.put(ox + 1, oy + ih - 1, "Setas: rolar/selecionar | Enter: exec | Esc: sair", c.dim, c.bg, iw - 2)
   end,
 
   onKey = function(self, char, code, nitro)
@@ -380,14 +410,13 @@ return {
       return false
     end
 
-    -- Setas cima/baixo rolam o log
     if code == 200 then
       if state.scroll > 0 then
         state.scroll = state.scroll - 1
       end
       return true
     elseif code == 208 then
-      local maxScroll = #state.logs - LOG_H
+      local maxScroll = #state.logs - state.logH
       if maxScroll < 0 then
         maxScroll = 0
       end
@@ -397,7 +426,6 @@ return {
       return true
     end
 
-    -- Setas esquerda/direita mudam o botao selecionado
     if code == 203 then
       state.selBtn = state.selBtn > 1 and (state.selBtn - 1) or 3
       return true
@@ -406,7 +434,6 @@ return {
       return true
     end
 
-    -- Enter executa a acao selecionada
     if code == 28 or char == 13 or char == 10 then
       if state.selBtn == 1 then
         runVerify(nitro)
@@ -422,16 +449,26 @@ return {
   end,
 
   onTouch = function(self, x, y, nitro)
-    if y == 4 then
-      if x >= 2 and x <= 12 then
+    local ox, oy, iw, ih = getBounds(self)
+    local rx, ry
+    if x >= ox and x < ox + iw and y >= oy and y < oy + ih then
+      rx = x - ox + 1
+      ry = y - oy + 1
+    else
+      rx = x
+      ry = y
+    end
+
+    if ry == 4 then
+      if rx >= 2 and rx <= 12 then
         state.selBtn = 1
         runVerify(nitro)
         return true
-      elseif x >= 15 and x <= 24 then
+      elseif rx >= 15 and rx <= 24 then
         state.selBtn = 2
         runSnapshot(nitro)
         return true
-      elseif x >= 27 and x <= 42 then
+      elseif rx >= 27 and rx <= 42 then
         state.selBtn = 3
         listOldSnapshots(nitro)
         return true
