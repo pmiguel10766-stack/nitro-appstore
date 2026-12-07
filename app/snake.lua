@@ -1,17 +1,17 @@
--- App: snake.lua
--- Jogo da Cobrinha para Nitro OS (PT / EN)
+-- name: Snake
+-- desc: Jogo da cobrinha (setas para mover, Esc para sair)
+-- ver: 2.0
+-- Limites: so texto/ASCII, sem som, sem rede, sem acesso ao sistema.
 
-local function snakeApp(env)
-  local cl, cp = component, computer
-  local gpu = env and env.gpu or cl.proxy(cl.list("gpu")())
+return function(args)
+  local gpu, nitro = args.gpu, args.nitro
   local w, h = gpu.getResolution()
 
-  -- Idioma simples (Português por padrão)
   local T = {
     title = "Snake",
     score = "Pontos: ",
     over = " FIM DE JOGO ",
-    hint = "Esc Sair"
+    hint = "Esc Sair",
   }
 
   local ww, wh = 38, 16
@@ -62,13 +62,10 @@ local function snakeApp(env)
     put(wx + 2, wy + 1, T.score .. score, 0xFFFFFF, 0x1A1A1A)
     put(wx + 2, wy + wh - 2, T.hint, 0xA0A0A0, 0x1A1A1A)
 
-    -- Área do jogo
     rect(gameX, gameY, gameW, gameH, 0x111111)
 
-    -- Comida
     put(gameX + food.x - 1, gameY + food.y - 1, "O", 0xFF2D2D, 0x111111)
 
-    -- Cobrinha
     for _, seg in ipairs(snake) do
       put(gameX + seg.x - 1, gameY + seg.y - 1, "#", 0x3DDC84, 0x111111)
     end
@@ -110,18 +107,18 @@ local function snakeApp(env)
   draw()
 
   while true do
-    -- Pausa obrigatória para não travar o hardware
-    local ev, _, a, b = cp.pullSignal(0.12)
+    -- espera com tempo limite: o jogo avanca mesmo sem tecla
+    local ev, _, a, b = nitro.pull(0.12)
 
     if ev == "key_down" then
       if b == 200 and dy == 0 then dx, dy = 0, -1
       elseif b == 208 and dy == 0 then dx, dy = 0, 1
       elseif b == 203 and dx == 0 then dx, dy = -1, 0
       elseif b == 205 and dx == 0 then dx, dy = 1, 0
-      elseif b == 1 or b == 28 then break end
+      elseif b == 1 or b == 28 then return end
     elseif ev == "touch" then
       if b == wy and a >= wx + ww - 6 and a <= wx + ww - 4 then
-        break
+        return
       end
     end
 
@@ -129,5 +126,3 @@ local function snakeApp(env)
     draw()
   end
 end
-
-return snakeApp
