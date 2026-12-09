@@ -1,6 +1,6 @@
 -- name: GuicheControl
 -- desc: Controla a fila e envia as chamadas ao painel pela rede
--- ver: 2.0
+-- ver: 2.1
 -- LIMITES:
 -- - A fila fica em /Download/fila/. As chamadas vao ao painel pela rede (porta 5020).
 -- - Configure o painel uma vez: /guiche painel <endereco>.
@@ -42,7 +42,6 @@ local RISCO = {
   azul     = { letra = "B", peso = 1, label = "NAO URGENTE",   cor = PAL.info },
 }
 
--- Le um arquivo em linhas (vazio se nao existir)
 local function lerLinhas(nitro, caminho)
   local t = nitro.readFile(caminho)
   local out = {}
@@ -52,14 +51,12 @@ local function lerLinhas(nitro, caminho)
   return out
 end
 
--- Grava linhas, criando a pasta antes
 local function gravarLinhas(nitro, caminho, linhas)
   nitro.mkdir("/Download")
   nitro.mkdir(DIR)
   return nitro.writeFile(caminho, table.concat(linhas, "\n") .. "\n")
 end
 
--- Numero sequencial global (usado nos ids e como "versao" da chamada)
 local function proximaSeq(nitro)
   local n = tonumber(lerLinhas(nitro, SEQ)[1]) or 0
   n = n + 1
@@ -67,18 +64,20 @@ local function proximaSeq(nitro)
   return n
 end
 
--- Cada linha da fila: id|risco|status|guiche|seq
+-- Cada linha da fila: id|risco|status|guiche|seq|paciente
 local function lerFila(nitro)
   local itens = {}
   for _, l in ipairs(lerLinhas(nitro, FILA)) do
-    local id, risco, status, guiche, seq = l:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)$")
-    if id then
+    local p = {}
+    for campo in (l .. "|"):gmatch("([^|]*)|") do p[#p + 1] = campo end
+    if p[1] and p[1] ~= "" then
       itens[#itens + 1] = {
-        id = id,
-        risco = tostring(risco or "verde"):lower(),
-        status = status,
-        guiche = guiche,
-        seq = tonumber(seq) or 0,
+        id = p[1],
+        risco = tostring(p[2] or "verde"):lower(),
+        status = p[3] or "espera",
+        guiche = p[4] or "-",
+        seq = tonumber(p[5]) or 0,
+        paciente = (p[6] and p[6] ~= "") and p[6] or nil,
       }
     end
   end
@@ -88,12 +87,18 @@ end
 local function salvarFila(nitro, itens)
   local linhas = {}
   for _, it in ipairs(itens) do
-    linhas[#linhas + 1] = table.concat({ it.id, it.risco, it.status, it.guiche, tostring(it.seq) }, "|")
+    linhas[#linhas + 1] = table.concat({
+      it.id,
+      it.risco,
+      it.status,
+      it.guiche,
+      tostring(it.seq),
+      it.paciente or "",
+    }, "|")
   end
   return gravarLinhas(nitro, FILA, linhas)
 end
 
--- Envia mensagem ao painel pela rede sem fio ou com fio (porta 5020)
 local function enviarPainel(nitro, texto)
   local cfg = nitro.cfg and nitro.cfg.load("painel")
   local addr = cfg and cfg.endereco
@@ -129,22 +134,30 @@ local function enviarPainel(nitro, texto)
   return false, "porta 5020 recusada"
 end
 
--- Emite uma senha nova no risco escolhido
-local function emitir(nitro, risco)
+local function emitir(nitro, risco, paciente)
   risco = tostring(risco or ""):lower()
   local r = RISCO[risco]
   if not r then
     return nil, "risco invalido: vermelho, laranja, amarelo, verde ou azul"
   end
+  local nome = (type(paciente) == "string" and paciente:match("^%s*(.-)%s*$")) or ""
+  if nome == "" then nome = nil else nome = nome:gsub("|", " ") end
+
   local seq = proximaSeq(nitro)
   local id = string.format("%s-%03d", r.letra, seq)
   local itens = lerFila(nitro)
-  itens[#itens + 1] = { id = id, risco = risco, status = "espera", guiche = "-", seq = seq }
+  itens[#itens + 1] = {
+    id = id,
+    risco = risco,
+    status = "espera",
+    guiche = "-",
+    seq = seq,
+    paciente = nome,
+  }
   salvarFila(nitro, itens)
   return "Senha emitida: " .. id .. " (" .. r.label .. ")"
 end
 
--- Escolhe a proxima senha em espera: maior risco primeiro, depois a mais antiga
 local function escolherProxima(itens)
   local melhor, melhorIdx = nil, nil
   for i, it in ipairs(itens) do
@@ -158,7 +171,6 @@ local function escolherProxima(itens)
   return melhorIdx
 end
 
--- Lista ordenada das senhas em espera
 local function listarEspera(itens)
   local espera = {}
   for _, it in ipairs(itens) do
@@ -175,7 +187,14 @@ local function listarEspera(itens)
   return espera
 end
 
--- Chama a proxima senha (ou uma especifica) para um guiche e atualiza o painel
+local function montarMsgChamada(id, risco, guiche, seq, paciente)
+  local base = "CHAMADA|" .. id .. "|" .. risco .. "|" .. guiche .. "|" .. tostring(seq)
+  if paciente and paciente ~= "" then
+    return base .. "|" .. paciente
+  end
+  return base
+end
+
 local function chamar(nitro, guiche, idEspecifico)
   local g = tonumber(guiche)
   if not g or g < 1 or g > 99 then
@@ -198,20 +217,23 @@ local function chamar(nitro, guiche, idEspecifico)
   it.guiche = tostring(g)
   it.seq = proximaSeq(nitro)
   salvarFila(nitro, itens)
-  gravarLinhas(nitro, ATUAL, { table.concat({ it.id, it.risco, it.guiche, tostring(it.seq) }, "|") })
-  local okP, errP = enviarPainel(nitro, "CHAMADA|" .. it.id .. "|" .. it.risco .. "|" .. it.guiche .. "|" .. tostring(it.seq))
+
+  local pac = it.paciente or ""
+  gravarLinhas(nitro, ATUAL, { table.concat({ it.id, it.risco, it.guiche, tostring(it.seq), pac }, "|") })
+  local okP, errP = enviarPainel(nitro, montarMsgChamada(it.id, it.risco, it.guiche, it.seq, pac))
   return "Chamada: " .. it.id .. " -> Guiche " .. it.guiche .. (okP and " (enviada ao painel)" or (" (" .. errP .. ")"))
 end
 
--- Repete o alerta: grava de novo a mesma chamada com um seq novo
 local function repetir(nitro)
   local atual = lerLinhas(nitro, ATUAL)[1]
   if not atual then return nil, "nada chamado ainda" end
-  local id, risco, guiche = atual:match("^([^|]*)|([^|]*)|([^|]*)|")
-  if not id then return nil, "chamada invalida" end
+  local p = {}
+  for campo in (atual .. "|"):gmatch("([^|]*)|") do p[#p + 1] = campo end
+  local id, risco, guiche, pac = p[1], p[2], p[3], p[5]
+  if not id or id == "" then return nil, "chamada invalida" end
   local seq = proximaSeq(nitro)
-  gravarLinhas(nitro, ATUAL, { table.concat({ id, risco, guiche, tostring(seq) }, "|") })
-  local okP, errP = enviarPainel(nitro, "CHAMADA|" .. id .. "|" .. risco .. "|" .. guiche .. "|" .. tostring(seq))
+  gravarLinhas(nitro, ATUAL, { table.concat({ id, risco or "verde", guiche or "1", tostring(seq), pac or "" }, "|") })
+  local okP, errP = enviarPainel(nitro, montarMsgChamada(id, risco or "verde", guiche or "1", seq, pac))
   return "Alerta repetido: " .. id .. (okP and " (enviado ao painel)" or (" (" .. errP .. ")"))
 end
 
@@ -230,7 +252,7 @@ local function resumo(nitro)
       cont[it.risco] = cont[it.risco] + 1
     end
   end
-  return string.format("Espera - Vm:%d  Lr:%d  Am:%d  Vd:%d  Az:%d",
+  return string.format("Vm:%d Lr:%d Am:%d Vd:%d Az:%d",
     cont.vermelho, cont.laranja, cont.amarelo, cont.verde, cont.azul), cont
 end
 
@@ -264,14 +286,13 @@ return {
     local statusCor = painelAddr and PAL.ok or PAL.warn
     nitro.put(ox + w - #statusTxt - 2, oy, statusTxt, statusCor, PAL.header, #statusTxt)
 
-    -- Seletor de guiche clicavel no cabecalho (linha 2)
     local gxRight = ox + w - 2
     addBtn(self._btns, nitro, gxRight - 3, oy + 1, 3, "+", PAL.text, PAL.cardHead, "g_plus")
     local gStr = string.format(" GUICHE %02d ", self.guiche)
     nitro.put(gxRight - 3 - #gStr, oy + 1, gStr, PAL.gold, PAL.header, #gStr)
     addBtn(self._btns, nitro, gxRight - 6 - #gStr, oy + 1, 3, "-", PAL.text, PAL.cardHead, "g_minus")
 
-    -- Cartao Chamada Atual (linhas 3..5)
+    -- Cartao Chamada Atual
     local curY = oy + 3
     nitro.rect(ox + 1, curY, w - 2, 3, PAL.heroBg)
     nitro.rect(ox + 1, curY, w - 2, 1, PAL.cardHead)
@@ -279,13 +300,17 @@ return {
 
     local atual = lerLinhas(nitro, ATUAL)[1]
     if atual then
-      local id, risco, guiche = atual:match("^([^|]*)|([^|]*)|([^|]*)|")
+      local p = {}
+      for campo in (atual .. "|"):gmatch("([^|]*)|") do p[#p + 1] = campo end
+      local id, risco, guiche, pac = p[1], p[2], p[3], p[5]
       local rInfo = RISCO[tostring(risco or "verde"):lower()] or RISCO.verde
       local tag = " " .. rInfo.label .. " "
       nitro.rect(ox + w - #tag - 2, curY, #tag, 1, rInfo.cor)
       nitro.put(ox + w - #tag - 2, curY, tag, PAL.bg, rInfo.cor, #tag)
-      nitro.put(ox + 3, curY + 1, "SENHA: " .. (id or "-"), PAL.gold, PAL.heroBg, 20)
-      nitro.put(ox + 24, curY + 1, "GUICHE " .. (guiche or "-"), PAL.text, PAL.heroBg, 16)
+      nitro.put(ox + 3, curY + 1, "SENHA: " .. (id or "-"), PAL.gold, PAL.heroBg, 18)
+      local info = "GUICHE " .. (guiche or "-")
+      if pac and pac ~= "" then info = info .. " | " .. pac end
+      nitro.put(ox + 22, curY + 1, info, PAL.text, PAL.heroBg, w - 25)
     else
       nitro.put(ox + 3, curY + 1, "Nenhuma chamada realizada ainda.", PAL.dim, PAL.heroBg, w - 6)
     end
@@ -296,37 +321,39 @@ return {
     local rightW = (w - 3) - leftW
     local leftX = ox + 1
     local rightX = leftX + leftW + 1
-    local boxH = math.max(8, (oy + h - 4) - topY)
+    local boxH = math.max(9, (oy + h - 4) - topY)
 
-    -- Coluna Esquerda: EMITIR E ACOES
+    -- Coluna Esquerda: 5 niveis + acoes
     nitro.rect(leftX, topY, leftW, boxH, PAL.card)
     nitro.rect(leftX, topY, leftW, 1, PAL.cardHead)
     nitro.put(leftX + 2, topY, "OPERACAO DO GUICHE", PAL.text, PAL.cardHead, leftW - 4)
 
     local bw = leftW - 4
-    addBtn(self._btns, nitro, leftX + 2, topY + 2, bw, "[1] Nova EMERGENCIA", PAL.err,  PAL.btnBg, "emit_vermelho")
-    addBtn(self._btns, nitro, leftX + 2, topY + 3, bw, "[2] Nova PRIORITARIO", PAL.warn, PAL.btnBg, "emit_amarelo")
-    addBtn(self._btns, nitro, leftX + 2, topY + 4, bw, "[3] Nova NORMAL",      PAL.ok,   PAL.btnBg, "emit_verde")
-    if topY + 6 < topY + boxH then
-      addBtn(self._btns, nitro, leftX + 2, topY + 6, bw, "[C] CHAMAR PROXIMA", PAL.bg, PAL.gold,   "chamar")
-    end
-    if topY + 7 < topY + boxH then
-      addBtn(self._btns, nitro, leftX + 2, topY + 7, bw, "[R] REPETIR ALERTA",  PAL.text, PAL.cardHead, "repetir")
-    end
-    if topY + 8 < topY + boxH then
-      addBtn(self._btns, nitro, leftX + 2, topY + 8, bw, "[Z] ZERAR FILA",      PAL.err,  PAL.rowB, "zerar")
+    local botoes = {
+      { row = 1, txt = "[1] Emergencia (Vm)",    fg = PAL.err,    bg = PAL.btnBg,    act = "emit_vermelho" },
+      { row = 2, txt = "[2] M. Urgente (Lr)",    fg = PAL.orange, bg = PAL.btnBg,    act = "emit_laranja" },
+      { row = 3, txt = "[3] Prioritario (Am)",   fg = PAL.warn,   bg = PAL.btnBg,    act = "emit_amarelo" },
+      { row = 4, txt = "[4] Normal (Vd)",        fg = PAL.ok,     bg = PAL.btnBg,    act = "emit_verde" },
+      { row = 5, txt = "[5] Nao Urgente (Az)",   fg = PAL.info,   bg = PAL.btnBg,    act = "emit_azul" },
+      { row = 6, txt = "[C] CHAMAR PROXIMA",     fg = PAL.bg,     bg = PAL.gold,     act = "chamar" },
+      { row = 7, txt = "[R] REPETIR ALERTA",     fg = PAL.text,   bg = PAL.cardHead, act = "repetir" },
+      { row = 8, txt = "[Z] ZERAR FILA",         fg = PAL.err,    bg = PAL.rowB,     act = "zerar" },
+    }
+    for _, b in ipairs(botoes) do
+      if topY + b.row < topY + boxH then
+        addBtn(self._btns, nitro, leftX + 2, topY + b.row, bw, b.txt, b.fg, b.bg, b.act)
+      end
     end
 
-    -- Coluna Direita: PROXIMAS DA FILA
+    -- Coluna Direita: FILA DE ESPERA
     nitro.rect(rightX, topY, rightW, boxH, PAL.card)
     nitro.rect(rightX, topY, rightW, 1, PAL.cardHead)
     nitro.put(rightX + 2, topY, "FILA DE ESPERA", PAL.text, PAL.cardHead, rightW - 4)
 
     local itens = lerFila(nitro)
     local espera = listarEspera(itens)
-    local _, cont = resumo(nitro)
+    local contStr = resumo(nitro)
     if boxH >= 3 then
-      local contStr = string.format("Vm:%d  Am:%d  Vd:%d", cont.vermelho, cont.amarelo, cont.verde)
       nitro.put(rightX + 2, topY + 1, contStr, PAL.sub, PAL.card, rightW - 4)
     end
 
@@ -340,7 +367,8 @@ return {
         local rInfo = RISCO[it.risco] or RISCO.verde
         nitro.put(rightX, ry, "▌", rInfo.cor, rowBg, 1)
         nitro.put(rightX + 2, ry, it.id, rInfo.cor, rowBg, 8)
-        nitro.put(rightX + 11, ry, rInfo.label, PAL.text, rowBg, rightW - 13)
+        local desc = (it.paciente and it.paciente ~= "") and it.paciente or rInfo.label
+        nitro.put(rightX + 11, ry, desc, PAL.text, rowBg, rightW - 13)
       elseif i == 1 then
         nitro.put(rightX + 2, ry, "(fila vazia)", PAL.dim, rowBg, rightW - 4)
       end
@@ -355,15 +383,17 @@ return {
 
     -- Rodape
     nitro.rect(ox, oy + h - 1, w, 1, PAL.footer)
-    local rodape = "1-3 Emitir | C Chamar | R Repetir | Z Zerar | +/- Guiche | Esc Sair"
+    local rodape = "1-5 Emitir | C Chamar | R Repetir | Z Zerar | +/- Guiche | Esc Sair"
     nitro.put(ox + math.max(1, math.floor((w - #rodape) / 2)), oy + h - 1, rodape, PAL.text, PAL.footer, w - 2)
   end,
 
   _exec = function(self, action, nitro)
     local ok, msg
     if action == "emit_vermelho" then ok, msg = emitir(nitro, "vermelho")
+    elseif action == "emit_laranja" then ok, msg = emitir(nitro, "laranja")
     elseif action == "emit_amarelo" then ok, msg = emitir(nitro, "amarelo")
     elseif action == "emit_verde" then ok, msg = emitir(nitro, "verde")
+    elseif action == "emit_azul" then ok, msg = emitir(nitro, "azul")
     elseif action == "chamar" then ok, msg = chamar(nitro, self.guiche)
     elseif action == "repetir" then ok, msg = repetir(nitro)
     elseif action == "zerar" then ok, msg = zerar(nitro)
@@ -395,8 +425,10 @@ return {
     if code == 1 then return false end
     local ch = type(char) == "number" and string.char(char) or ""
     if ch == "1" then return self:_exec("emit_vermelho", nitro)
-    elseif ch == "2" then return self:_exec("emit_amarelo", nitro)
-    elseif ch == "3" then return self:_exec("emit_verde", nitro)
+    elseif ch == "2" then return self:_exec("emit_laranja", nitro)
+    elseif ch == "3" then return self:_exec("emit_amarelo", nitro)
+    elseif ch == "4" then return self:_exec("emit_verde", nitro)
+    elseif ch == "5" then return self:_exec("emit_azul", nitro)
     elseif ch == "c" or ch == "C" then return self:_exec("chamar", nitro)
     elseif ch == "r" or ch == "R" then return self:_exec("repetir", nitro)
     elseif ch == "z" or ch == "Z" then return self:_exec("zerar", nitro)
@@ -407,13 +439,16 @@ return {
   end,
 
   commands = {
-    -- /guiche nova vermelho|laranja|amarelo|verde|azul
+    -- /guiche nova vermelho|laranja|amarelo|verde|azul [nome do paciente]
     nova = function(args, nitro)
-      local risco = (type(args) == "string" and args:match("^(%S+)")) or ""
-      local r, e = emitir(nitro, risco)
+      local risco, pac = "", ""
+      if type(args) == "string" then
+        risco, pac = args:match("^(%S+)%s*(.*)$")
+      end
+      local r, e = emitir(nitro, risco or "", pac)
       return r or e
     end,
-    -- /guiche chamar 1 (ou /guiche chamar 1 E-003 para uma senha especifica)
+    -- /guiche chamar 1 (ou /guiche chamar 1 E-003)
     chamar = function(args, nitro)
       local guiche, id
       if type(args) == "string" then
@@ -436,11 +471,8 @@ return {
       nitro.cfg.save("painel", { endereco = endereco })
       return "Painel configurado: " .. endereco
     end,
-    -- /guiche zerar
     zerar = function(args, nitro) return zerar(nitro) end,
-    -- /guiche fila
     fila = function(args, nitro) return (resumo(nitro)) end,
-    -- /guiche repetir
     repetir = function(args, nitro)
       local r, e = repetir(nitro)
       return r or e
