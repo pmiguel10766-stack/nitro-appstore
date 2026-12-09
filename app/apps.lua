@@ -12,5 +12,5 @@ return {
  { name = "NINA", file = "nina.lua", desc = "Chatbot didatico de Markov", cat = "educacao", ver = "1.3" },
   { name = "NitroSnap", file = "NitroSnap.lua", desc = "Backup de arquivos do usuario e verificacao do sistema", cat = "ferramentas", ver = "1.1" },
  { name = "GuicheControl", file = "guiche.lua", desc = "Controla a fila de senhas", cat = "ferramentas", ver = "2.2" },
- { name = "PainelSenhas", file = "painel.lua", desc = "Painel de chamadas da fila", cat = "ferramentas", ver = "2.2" },
+ { name = "PainelSenhas", file = "painel.lua", desc = "Painel de chamadas da fila", cat = "ferramentas", ver = "2.3" },
 }
