@@ -154,34 +154,36 @@ return {
   body = function(self, nitro)
     local c = nitro.colors
     local w, h = self.w, self.h
+    -- nitro.put/rect usam coordenadas da TELA: soma a posicao da janela
+    local ox, oy = self.x, self.y
     if self.guiche == nil then self.guiche = 1 end
-    nitro.rect(1, 1, w, h, c.bg)
+    nitro.rect(ox, oy, w, h, c.bg)
 
-    nitro.put(2, 1, "GUICHE CONTROL", c.accent, c.bg, 20)
-    nitro.put(2, 2, "Guiche: " .. self.guiche .. "   (+ / -)", c.text, c.bg, 30)
+    nitro.put(ox + 1, oy, "GUICHE CONTROL", c.accent, c.bg, 20)
+    nitro.put(ox + 1, oy + 1, "Guiche: " .. self.guiche .. "   (+ / -)", c.text, c.bg, 30)
 
     local atual = lerLinhas(nitro, ATUAL)[1]
-    nitro.rect(2, 4, w - 4, 3, c.panel)
+    nitro.rect(ox + 1, oy + 3, w - 2, 3, c.panel)
     if atual then
       local id, risco, guiche = atual:match("^([^|]*)|([^|]*)|([^|]*)|")
-      nitro.put(4, 5, "Chamada: " .. (id or "-") .. "   guiche " .. (guiche or "-"), c.ok, c.panel, w - 8)
+      nitro.put(ox + 3, oy + 4, "Chamada: " .. (id or "-") .. "   guiche " .. (guiche or "-"), c.ok, c.panel, w - 6)
     else
-      nitro.put(4, 5, "Nenhuma chamada ainda", c.dim, c.panel, w - 8)
+      nitro.put(ox + 3, oy + 4, "Nenhuma chamada ainda", c.dim, c.panel, w - 6)
     end
 
-    nitro.put(2, 8, "[1] Nova VERMELHO", c.err, c.bg, 20)
-    nitro.put(2, 9, "[2] Nova AMARELO", c.warn, c.bg, 20)
-    nitro.put(2, 10, "[3] Nova VERDE", c.ok, c.bg, 20)
-    nitro.put(28, 8, "[C] Chamar proxima", c.accent, c.bg, 22)
-    nitro.put(28, 9, "[R] Repetir alerta", c.accent, c.bg, 22)
-    nitro.put(28, 10, "[Z] Zerar fila", c.err, c.bg, 22)
+    nitro.put(ox + 1, oy + 7, "[1] Nova VERMELHO", c.err, c.bg, 20)
+    nitro.put(ox + 1, oy + 8, "[2] Nova AMARELO", c.warn, c.bg, 20)
+    nitro.put(ox + 1, oy + 9, "[3] Nova VERDE", c.ok, c.bg, 20)
+    nitro.put(ox + 27, oy + 7, "[C] Chamar proxima", c.accent, c.bg, 22)
+    nitro.put(ox + 27, oy + 8, "[R] Repetir alerta", c.accent, c.bg, 22)
+    nitro.put(ox + 27, oy + 9, "[Z] Zerar fila", c.err, c.bg, 22)
 
-    nitro.put(2, 12, resumo(nitro), c.dim, c.bg, w - 4)
+    nitro.put(ox + 1, oy + 11, resumo(nitro), c.dim, c.bg, w - 2)
 
     if self.msg then
-      nitro.put(2, 14, self.msg, self.msgCor or c.text, c.bg, w - 4)
+      nitro.put(ox + 1, oy + 13, self.msg, self.msgCor or c.text, c.bg, w - 2)
     end
-    nitro.put(2, h, "Esc sair | 1-3 emitir | C chamar | R repetir | Z zerar", c.dim, c.bg, w - 4)
+    nitro.put(ox + 1, oy + h - 1, "Esc sair | 1-3 emitir | C chamar | R repetir | Z zerar", c.dim, c.bg, w - 2)
   end,
 
   onKey = function(self, char, code, nitro)
