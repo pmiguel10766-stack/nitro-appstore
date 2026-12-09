@@ -2,7 +2,7 @@
 -- desc: Controla a fila e envia as chamadas ao painel pela rede
 -- ver: 1.1
 -- LIMITES:
--- - A fila fica em /Download/fila/. As chamadas vao ao painel pela rede (porta 5020).
+-- - A fila fica em /Download/fila/. As chamadas vao ao painel pela rede (porta 5020, aberta pelo guiche para enviar).
 -- - Configure o painel uma vez: /guiche painel <endereco>.
 -- - Risco: vermelho (E-), amarelo (U-), verde (N-). Vermelho sai primeiro, depois amarelo, depois verde.
 -- - Nao usa som: o alerta e so visual (o Painel pisca quando a chamada muda).
@@ -87,11 +87,13 @@ local function enviarPainel(nitro, texto)
   if not rd then
     return false, "sem placa de rede"
   end
-  if not rd.door(5021) then
-    return false, "porta 5021 recusada"
+  -- a API so envia por porta que o proprio app abriu: o guiche abre a 5020 (destino do painel)
+  if not rd.door(5020) then
+    return false, "porta 5020 recusada"
   end
-  if not rd.send(addr, 5020, texto) then
-    return false, "falha ao enviar"
+  local ok, motivo = rd.send(addr, 5020, texto)
+  if not ok then
+    return false, motivo or "falha ao enviar"
   end
   return true
 end
