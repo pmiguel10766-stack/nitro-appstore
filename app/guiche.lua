@@ -279,6 +279,10 @@ return {
         return "Painel: " .. ((cfg and cfg.endereco) or "nao configurado")
       end
       if not nitro.cfg then return "Sem armazenamento de configuracao." end
+      -- o ID do painel e longo (ex.: 1a2b3c4d-...). Um numero curto e porta, nao endereco.
+      if #endereco < 12 or not endereco:match("^[%w%-]+$") then
+        return "endereco invalido: use o ID completo que aparece no painel (nao a porta)"
+      end
       nitro.cfg.save("painel", { endereco = endereco })
       return "Painel configurado: " .. endereco
     end,
