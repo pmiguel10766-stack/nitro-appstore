@@ -1,8 +1,9 @@
 -- name: GuicheControl
--- desc: Controla a fila de senhas (emitir, chamar, zerar)
--- ver: 1.0
+-- desc: Controla a fila e envia as chamadas ao painel pela rede
+-- ver: 1.1
 -- LIMITES:
--- - A fila fica em /Download/fila/ (fila.txt, atual.txt, seq.txt). O Painel le esses arquivos.
+-- - A fila fica em /Download/fila/. As chamadas vao ao painel pela rede (porta 5020).
+-- - Configure o painel uma vez: /guiche painel <endereco>.
 -- - Risco: vermelho (E-), amarelo (U-), verde (N-). Vermelho sai primeiro, depois amarelo, depois verde.
 -- - Nao usa som: o alerta e so visual (o Painel pisca quando a chamada muda).
 
@@ -62,6 +63,39 @@ local function salvarFila(nitro, itens)
   return gravarLinhas(nitro, FILA, linhas)
 end
 
+-- Rede: usa a placa sem fio se existir, senao a com fio (mesma regra de portas)
+local function rede(nitro)
+  local n = nitro.net
+  if type(n) == "table" and type(n.card) == "function" and n.card() then
+    return { door = n.door, send = function(a, p, t) return n.sendDoor(a, p, t) end }, "sem fio"
+  end
+  local wd = nitro.wired
+  if type(wd) == "table" and type(wd.card) == "function" and wd.card() then
+    return { door = wd.door, send = wd.send }, "com fio"
+  end
+  return nil, nil
+end
+
+-- Envia uma mensagem ao painel configurado (porta 5020). Porta propria do guiche: 5021.
+local function enviarPainel(nitro, texto)
+  local cfg = nitro.cfg and nitro.cfg.load("painel")
+  local addr = cfg and cfg.endereco
+  if not addr or addr == "" then
+    return false, "painel nao configurado"
+  end
+  local rd = rede(nitro)
+  if not rd then
+    return false, "sem placa de rede"
+  end
+  if not rd.door(5021) then
+    return false, "porta 5021 recusada"
+  end
+  if not rd.send(addr, 5020, texto) then
+    return false, "falha ao enviar"
+  end
+  return true
+end
+
 -- Emite uma senha nova no risco escolhido
 local function emitir(nitro, risco)
   local r = RISCO[risco]
@@ -114,7 +148,8 @@ local function chamar(nitro, guiche, idEspecifico)
   salvarFila(nitro, itens)
   -- o Painel le este arquivo: muda o seq quando a chamada muda
   gravarLinhas(nitro, ATUAL, { table.concat({ it.id, it.risco, it.guiche, tostring(it.seq) }, "|") })
-  return "Chamada: " .. it.id .. " no guiche " .. it.guiche
+  local okP, errP = enviarPainel(nitro, "CHAMADA|" .. it.id .. "|" .. it.risco .. "|" .. it.guiche .. "|" .. tostring(it.seq))
+  return "Chamada: " .. it.id .. " no guiche " .. it.guiche .. (okP and " (enviada ao painel)" or (" (painel: " .. errP .. ")"))
 end
 
 -- Repete o alerta: grava de novo a mesma chamada com um seq novo
@@ -125,12 +160,14 @@ local function repetir(nitro)
   if not id then return nil, "chamada invalida" end
   local seq = proximaSeq(nitro)
   gravarLinhas(nitro, ATUAL, { table.concat({ id, risco, guiche, tostring(seq) }, "|") })
-  return "Alerta repetido: " .. id
+  local okP, errP = enviarPainel(nitro, "CHAMADA|" .. id .. "|" .. risco .. "|" .. guiche .. "|" .. tostring(seq))
+  return "Alerta repetido: " .. id .. (okP and " (enviado ao painel)" or (" (painel: " .. errP .. ")"))
 end
 
 local function zerar(nitro)
   gravarLinhas(nitro, FILA, {})
   gravarLinhas(nitro, ATUAL, {})
+  enviarPainel(nitro, "LIMPAR|" .. tostring(proximaSeq(nitro)))
   return "Fila zerada."
 end
 
@@ -179,6 +216,8 @@ return {
     nitro.put(ox + 27, oy + 9, "[Z] Zerar fila", c.err, c.bg, 22)
 
     nitro.put(ox + 1, oy + 11, resumo(nitro), c.dim, c.bg, w - 2)
+    local cfgP = nitro.cfg and nitro.cfg.load("painel")
+    nitro.put(ox + 1, oy + 12, "Painel: " .. ((cfgP and cfgP.endereco) or "nao configurado"), c.dim, c.bg, w - 2)
 
     if self.msg then
       nitro.put(ox + 1, oy + 13, self.msg, self.msgCor or c.text, c.bg, w - 2)
@@ -229,6 +268,17 @@ return {
       end
       local r, e = chamar(nitro, guiche, id)
       return r or e
+    end,
+    -- /guiche painel <endereco>: define o painel que recebe as chamadas (sem argumento, mostra o atual)
+    painel = function(args, nitro)
+      local endereco = (type(args) == "string" and args:match("^(%S+)")) or ""
+      if endereco == "" then
+        local cfg = nitro.cfg and nitro.cfg.load("painel")
+        return "Painel: " .. ((cfg and cfg.endereco) or "nao configurado")
+      end
+      if not nitro.cfg then return "Sem armazenamento de configuracao." end
+      nitro.cfg.save("painel", { endereco = endereco })
+      return "Painel configurado: " .. endereco
     end,
     -- /guiche zerar
     zerar = function(args, nitro) return zerar(nitro) end,
