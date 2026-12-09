@@ -43,8 +43,8 @@ local function corRisco(c, risco)
   return c.ok, "NORMAL"
 end
 
--- Desenha o texto grande: cada pixel '#' vira um bloco de 2x1
-local function desenharGrande(nitro, x0, y0, texto, cor, bg)
+-- Desenha o texto grande: cada pixel '#' vira um bloco de 2x1 (coordenadas da TELA)
+local function desenharGrande(nitro, x0, y0, texto, cor)
   local x = x0
   for i = 1, #texto do
     local ch = texto:sub(i, i)
@@ -73,6 +73,8 @@ return {
   body = function(self, nitro)
     local c = nitro.colors
     local w, h = self.w, self.h
+    -- nitro.put/rect usam coordenadas da TELA: soma a posicao da janela
+    local ox, oy = self.x, self.y
     local bgBase = c.bg
 
     -- a cada chamada nova (seq diferente), pisca a tela por alguns quadros
@@ -91,19 +93,19 @@ return {
       self.piscar = self.piscar - 1
       if self.piscar % 2 == 0 then fundo = c.panel end
     end
-    nitro.rect(1, 1, w, h, fundo)
+    nitro.rect(ox, oy, w, h, fundo)
 
-    nitro.put(2, 1, "PAINEL DE SENHAS", c.accent, fundo, w - 4)
+    nitro.put(ox + 1, oy, "PAINEL DE SENHAS", c.accent, fundo, w - 2)
 
     if id then
       local cor, rotulo = corRisco(c, risco)
       local largura = #id * 8
-      local x0 = math.max(2, math.floor((w - largura) / 2) + 1)
-      desenharGrande(nitro, x0, 3, id, cor, fundo)
+      local x0 = ox + math.max(1, math.floor((w - largura) / 2) + 1)
+      desenharGrande(nitro, x0, oy + 2, id, cor)
       local info = rotulo .. "   GUICHE " .. (guiche or "-")
-      nitro.put(math.max(2, math.floor((w - #info) / 2) + 1), 9, info, cor, fundo, w - 4)
+      nitro.put(ox + math.max(1, math.floor((w - #info) / 2) + 1), oy + 8, info, cor, fundo, w - 2)
     else
-      nitro.put(4, 5, "Aguardando a primeira chamada...", c.dim, fundo, w - 8)
+      nitro.put(ox + 3, oy + 4, "Aguardando a primeira chamada...", c.dim, fundo, w - 6)
     end
 
     -- historico das ultimas 5 chamadas (mais recente primeiro)
@@ -114,13 +116,13 @@ return {
         chamadas[#chamadas + 1] = { id = i2, guiche = g2, seq = tonumber(q2) or 0 }
       end
     end
-    table.sort(chamadas, function(a, b) return a.seq > b.seq end)
+    table.sort(chamadas, function(a2, b2) return a2.seq > b2.seq end)
 
-    nitro.put(2, 11, "Ultimas chamadas:", c.accent, fundo, w - 4)
+    nitro.put(ox + 1, oy + 10, "Ultimas chamadas:", c.accent, fundo, w - 2)
     for i = 1, 5 do
       local item = chamadas[i]
       if item then
-        nitro.put(4, 11 + i, item.id .. "   guiche " .. item.guiche, c.text, fundo, w - 8)
+        nitro.put(ox + 3, oy + 10 + i, item.id .. "   guiche " .. item.guiche, c.text, fundo, w - 6)
       end
     end
 
@@ -129,7 +131,7 @@ return {
     for _, l in ipairs(lerLinhas(nitro, FILA)) do
       if l:match("|espera|") then esperando = esperando + 1 end
     end
-    nitro.put(2, h, "Aguardando: " .. esperando, c.dim, fundo, w - 4)
+    nitro.put(ox + 1, oy + h - 1, "Aguardando: " .. esperando, c.dim, fundo, w - 2)
   end,
 
   onKey = function(self, char, code, nitro)
