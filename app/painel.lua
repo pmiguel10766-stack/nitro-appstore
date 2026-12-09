@@ -1,16 +1,16 @@
 -- name: PainelSenhas
 -- desc: Painel de atendimento em tela cheia (recebe as chamadas pela rede)
--- ver: 4.0
+-- ver: 4.1
 -- LIMITES:
 -- - Abre a porta 5020 (com permissao) e so aceita mensagens dela.
 -- - Mostra as chamadas recebidas. Nao grava nada.
 -- - Alerta visual (pisca o cabecalho). Sem som.
--- - Ajusta automaticamente ao tamanho da tela (padrao 96x28).
+-- - Ajusta automaticamente ao tamanho maximo da tela.
 
 local PORTA = 5020
-local W, H = 96, 28
+local W, H = 160, 50
 
--- Paleta inspirada em painel hospitalar real
+-- Paleta hospitalar
 local PAL = {
   bg          = 0x0A1628,
   header      = 0x0F2942,
@@ -88,10 +88,6 @@ local RISCO = {
 local function infoRisco(risco)
   local r = RISCO[tostring(risco or "verde"):lower()]
   return r or RISCO.verde
-end
-
-local function corRisco(risco)
-  return infoRisco(risco).cor
 end
 
 -- Texto grande: cada pixel vira bloco 2x1; cada caractere ocupa 7 colunas
@@ -208,8 +204,9 @@ return {
   live = true,
 
   body = function(self, nitro)
-    local w, h = self.w or W, self.h or H
-    local ox, oy = self.x, self.y
+    -- Area interna da janela (preserva a moldura e o botao [X] do Nitro OS)
+    local ox, oy = self.x + 1, self.y + 1
+    local w, h = math.max(20, (self.w or W) - 2), math.max(14, (self.h or H) - 2)
 
     if not self.iniciado then
       self.iniciado = true
@@ -265,7 +262,7 @@ return {
       local leftW = w - rightW - 3
       local rightX = leftX + leftW + 1
 
-      -- Cartao Hero: ULTIMA SENHA CHAMADA (linhas 3..11)
+      -- Cartao Hero: ULTIMA SENHA CHAMADA
       local heroY, heroH = oy + 3, 9
       nitro.rect(leftX, heroY, leftW, heroH, PAL.heroBg)
       nitro.rect(leftX, heroY, leftW, 1, PAL.cardHead)
@@ -328,22 +325,27 @@ return {
         end
       end
 
-      -- Coluna Direita Inferior: INFORMACOES DO PAINEL
+      -- Coluna Direita Inferior: DADOS DO PAINEL (UUID completo em 2 linhas)
       local infoY = triY + triH + 1
-      local infoH = math.max(5, (oy + h - 1) - infoY)
+      local infoH = math.max(6, (oy + h - 1) - infoY)
       nitro.rect(rightX, infoY, rightW, infoH, PAL.card)
       nitro.rect(rightX, infoY, rightW, 1, PAL.cardHead)
       nitro.put(rightX + 2, infoY, "DADOS DO PAINEL", PAL.text, PAL.cardHead, rightW - 4)
 
       local idTexto = self.meuId or (self.tipoRede == "Com fio" and "Placa com fio" or "-")
-      if infoH >= 4 then
-        nitro.put(rightX + 2, infoY + 2, "Rede: " .. tostring(self.tipoRede or "-"), PAL.sub, PAL.card, rightW - 4)
+      local maxCol = rightW - 4
+      if infoH >= 3 then
+        nitro.put(rightX + 2, infoY + 2, "Rede: " .. tostring(self.tipoRede or "-"), PAL.sub, PAL.card, maxCol)
       end
       if infoH >= 5 then
-        nitro.put(rightX + 2, infoY + 3, "ID: " .. idTexto, PAL.text, PAL.card, rightW - 4)
+        nitro.put(rightX + 2, infoY + 3, "ID do Painel:", PAL.dim, PAL.card, maxCol)
+        nitro.put(rightX + 2, infoY + 4, idTexto:sub(1, maxCol), PAL.text, PAL.card, maxCol)
       end
-      if infoH >= 7 then
-        nitro.put(rightX + 2, infoY + 5, "[F5] Reconectar porta", PAL.dim, PAL.card, rightW - 4)
+      if infoH >= 6 and #idTexto > maxCol then
+        nitro.put(rightX + 2, infoY + 5, idTexto:sub(maxCol + 1, maxCol * 2), PAL.text, PAL.card, maxCol)
+      end
+      if infoH >= 8 then
+        nitro.put(rightX + 2, infoY + 7, "[F5] Reconectar porta", PAL.dim, PAL.card, maxCol)
       end
     else
       -- Layout compacto para telas menores (< 76 cols)
@@ -365,7 +367,6 @@ return {
         nitro.put(innerX + 2, heroY + 3, "Aguardando a primeira chamada...", PAL.dim, PAL.heroBg, innerW - 4)
       end
 
-      -- Legenda compacta
       local legY = heroY + heroH + 1
       nitro.rect(innerX, legY, innerW, 1, PAL.card)
       nitro.put(innerX + 2,  legY, "●", PAL.err,  PAL.card, 1)
@@ -375,7 +376,6 @@ return {
       nitro.put(innerX + 31, legY, "●", PAL.ok,   PAL.card, 1)
       nitro.put(innerX + 33, legY, "Normal", PAL.text, PAL.card, 8)
 
-      -- Tabela compacta
       local tabY = legY + 1
       local tabMax = math.max(2, (oy + h - 3) - tabY)
       desenharTabela(nitro, innerX, tabY, innerW, tabMax, self.hist)
@@ -419,8 +419,9 @@ return {
   end,
 
   onTouch = function(self, x, y, nitro)
-    -- Clique no cabecalho tenta reconectar a porta 5020
-    if y >= self.y and y <= self.y + 1 then
+    -- Clique no cabecalho interno tenta reconectar a porta 5020
+    local oy = self.y + 1
+    if y >= oy and y <= oy + 1 then
       abrirPorta(self, nitro)
       return true
     end
