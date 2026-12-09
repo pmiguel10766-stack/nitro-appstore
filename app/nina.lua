@@ -1,6 +1,6 @@
 -- name: NINA
 -- desc: Chatbot didatico de Markov (aprende com seus textos)
--- ver: 1.2
+-- ver: 1.3
 -- LIMITES:
 -- - Nao e uma IA de verdade: nao entende o significado. Gera frases pela ordem das palavras que aprendeu.
 -- - Aprende so com o que esta em /Download/nina/ e com o que voce digita.
@@ -443,31 +443,33 @@ return {
     local w = self.w or 60
     local h = self.h or 20
     local c = nitro.colors
+    -- nitro.put/rect usam coordenadas da TELA: soma a posicao da janela
+    local ox, oy = self.x or 1, self.y or 1
 
-    nitro.rect(1, 1, w, h, c.bg)
+    nitro.rect(ox, oy, w, h, c.bg)
 
     -- Linha 1: cabecalho com nome e contadores didaticos
-    nitro.rect(1, 1, w, 1, c.panel)
-    nitro.put(2, 1, "NINA", c.accent, c.panel, 10)
+    nitro.rect(ox, oy, w, 1, c.panel)
+    nitro.put(ox + 1, oy, "NINA", c.accent, c.panel, 10)
     local resumo = "Frases:" .. tostring(#estado.memoria) .. " Palavras:" .. tostring(estado.totalPalavras)
     local posResumo = w - #resumo
     if posResumo < 8 then
       posResumo = 8
     end
-    nitro.put(posResumo, 1, resumo, c.text, c.panel, w - posResumo + 1)
+    nitro.put(ox + posResumo, oy, resumo, c.text, c.panel, w - posResumo + 1)
 
     -- Linha 2: botoes de acao e status curto
-    nitro.rect(1, 2, w, 1, c.bg)
-    nitro.put(2, 2, "[Esquecer tudo]", c.err, c.panel, 15)
-    nitro.put(18, 2, "[Recarregar treino]", c.accent, c.panel, 19)
+    nitro.rect(ox, oy + 1, w, 1, c.bg)
+    nitro.put(ox + 1, oy + 1, "[Esquecer tudo]", c.err, c.panel, 15)
+    nitro.put(ox + 17, oy + 1, "[Recarregar treino]", c.accent, c.panel, 19)
     if #estado.status > 0 then
       local corStatus = c[estado.statusCor] or c.dim
-      nitro.put(38, 2, estado.status, corStatus, c.bg, w - 38)
+      nitro.put(ox + 37, oy + 1, estado.status, corStatus, c.bg, w - 37)
     end
 
     -- Linhas 3 ate h-2: area de conversa com quebra de linha automatica
-    local inicioChat = 3
-    local fimChat = h - 2
+    local inicioChat = oy + 2
+    local fimChat = oy + h - 3
     local alturaChat = fimChat - inicioChat + 1
     local larguraChat = w - 2
 
@@ -495,20 +497,20 @@ return {
       if y > fimChat then
         break
       end
-      nitro.put(2, y, linhasVisiveis[i].texto, linhasVisiveis[i].cor, c.bg, larguraChat)
+      nitro.put(ox + 1, y, linhasVisiveis[i].texto, linhasVisiveis[i].cor, c.bg, larguraChat)
       y = y + 1
     end
 
     -- Linha h-1: campo de entrada de texto
-    local yInput = h - 1
-    nitro.rect(1, yInput, w, 1, c.panel)
-    nitro.put(2, yInput, ">", c.accent, c.panel, 1)
+    local yInput = oy + h - 2
+    nitro.rect(ox, yInput, w, 1, c.panel)
+    nitro.put(ox + 1, yInput, ">", c.accent, c.panel, 1)
     local maxVisivel = w - 5
     local textoInput = estado.entrada
     if #textoInput > maxVisivel then
       textoInput = textoInput:sub(#textoInput - maxVisivel + 1)
     end
-    nitro.put(4, yInput, textoInput .. "_", c.text, c.panel, maxVisivel + 1)
+    nitro.put(ox + 3, yInput, textoInput .. "_", c.text, c.panel, maxVisivel + 1)
 
     -- Linha h: rodape didatico mostrando a palavra inicial e tamanho do grafo
     local rodape
@@ -517,8 +519,8 @@ return {
     else
       rodape = "Digite e aperte Enter | Grafo: " .. tostring(estado.totalPalavras) .. " palavras | Esc: sair"
     end
-    nitro.rect(1, h, w, 1, c.bg)
-    nitro.put(2, h, rodape, c.dim, c.bg, w - 2)
+    nitro.rect(ox, oy + h - 1, w, 1, c.bg)
+    nitro.put(ox + 1, oy + h - 1, rodape, c.dim, c.bg, w - 2)
   end,
 
   onKey = function(self, char, code, nitro)
@@ -562,10 +564,13 @@ return {
 
   onTouch = function(self, x, y, nitro)
     garantirCarregado(nitro)
+    -- o clique vem em coordenadas da TELA: converte para posicao dentro da janela
+    local rx = x - (self.x or 1) + 1
+    local ry = y - (self.y or 1) + 1
 
-    if y == 2 then
+    if ry == 2 then
       -- Botao [Esquecer tudo]
-      if x >= 2 and x <= 16 then
+      if rx >= 2 and rx <= 16 then
         esquecerTudo(nitro)
         estado.ultimaInicial = "-"
         estado.status = "Memoria apagada"
@@ -575,7 +580,7 @@ return {
       end
 
       -- Botao [Recarregar treino]
-      if x >= 18 and x <= 36 then
+      if rx >= 18 and rx <= 36 then
         local lidos = carregarTudo(nitro)
         estado.status = "Treino: " .. tostring(lidos) .. " arq."
         estado.statusCor = "ok"
