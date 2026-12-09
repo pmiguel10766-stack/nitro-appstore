@@ -1,14 +1,14 @@
 -- name: PainelSenhas
 -- desc: Painel de atendimento em tela cheia (recebe as chamadas pela rede)
--- ver: 3.0
+-- ver: 3.2
 -- LIMITES:
 -- - Abre a porta 5020 (com permissao) e so aceita mensagens dela.
 -- - Mostra as chamadas recebidas. Nao grava nada.
 -- - Alerta visual (pisca o cabecalho). Sem som.
--- - Ocupa a janela inteira. O tamanho maximo depende da tela.
+-- - Janela 60x20. Se a tela for menor, o sistema corta a janela.
 
 local PORTA = 5020
-local W, H = 76, 22
+local W, H = 60, 20
 
 -- Fonte 3x5 para as letras e numeros das senhas
 local FONT = {
@@ -90,6 +90,12 @@ return {
       self.hist = self.hist or {}
       self.piscar = self.piscar or 0
       local rd, tipo = rede(nitro)
+      if type(nitro.net) == "table" and type(nitro.net.id) == "function" then
+        self.meuId = tostring(nitro.net.id() or "")
+      elseif type(nitro.wired) == "table" and type(nitro.wired.card) == "function" then
+        local okC, cw = pcall(nitro.wired.card)
+        if okC and type(cw) == "table" and cw.address then self.meuId = tostring(cw.address) end
+      end
       if rd and rd.door then
         self.estadoRede = rd.door(PORTA) and (tipo .. ", porta " .. PORTA) or "porta recusada"
       else
@@ -106,60 +112,60 @@ return {
 
     nitro.rect(ox, oy, w, h, fundo)
 
-    -- cabecalho (linhas 1-2)
-    nitro.rect(ox, oy, w, 2, corCab)
-    nitro.put(ox + 2, oy, "PAINEL DE ATENDIMENTO", c.text, corCab, 40)
-    nitro.put(ox + 2, oy + 1, "Hospital Santa Marta", c.dim, corCab, 40)
-    nitro.put(ox + w - 30, oy, "Rede: " .. tostring(self.estadoRede), c.dim, corCab, 28)
+    -- cabecalho (linha 1)
+    nitro.rect(ox, oy, w, 1, corCab)
+    nitro.put(ox + 1, oy, "PAINEL DE ATENDIMENTO", c.text, corCab, 26)
+    nitro.put(ox + 28, oy, "Rede: " .. tostring(self.estadoRede), c.dim, corCab, w - 29)
 
-    -- ultima senha chamada (linhas 4-12, lado esquerdo)
-    local pw = 52
-    nitro.rect(ox + 1, oy + 3, pw, 9, c.panel)
-    nitro.put(ox + 3, oy + 3, "ULTIMA SENHA CHAMADA", c.accent, c.panel, pw - 4)
+    -- ultima senha chamada (linhas 3-9)
+    nitro.rect(ox + 1, oy + 2, w - 2, 7, c.panel)
+    nitro.put(ox + 3, oy + 2, "ULTIMA SENHA CHAMADA", c.accent, c.panel, w - 6)
     local a = self.atual
     if a then
       local cor = corRisco(c, a.risco)
-      desenharGrande(nitro, ox + 3, oy + 5, a.id, cor)
+      local largura = #a.id * 7 - 1
+      local x0 = ox + math.max(2, math.floor((w - largura) / 2) + 1)
+      desenharGrande(nitro, x0, oy + 3, a.id, cor)
       local info = (RISCO[a.risco] and RISCO[a.risco].label or "NORMAL") .. "   GUICHE " .. a.guiche
-      nitro.put(ox + 3, oy + 11, info, cor, c.panel, pw - 4)
+      nitro.put(ox + math.max(2, math.floor((w - #info) / 2) + 1), oy + 8, info, cor, c.panel, w - 4)
     else
-      nitro.put(ox + 3, oy + 7, "Aguardando a primeira chamada...", c.dim, c.panel, pw - 4)
+      nitro.put(ox + 3, oy + 5, "Aguardando a primeira chamada...", c.dim, c.panel, w - 6)
     end
 
-    -- legenda de triagem (lado direito)
-    local lx = ox + pw + 3
-    local lw = w - pw - 4
-    nitro.rect(lx, oy + 3, lw, 9, c.panel)
-    nitro.put(lx + 2, oy + 3, "TRIAGEM / CLASSIFICACAO", c.accent, c.panel, lw - 3)
-    nitro.rect(lx + 2, oy + 5, 1, 1, c.err)
-    nitro.put(lx + 4, oy + 5, "Vermelho: Emergencia", c.text, c.panel, lw - 6)
-    nitro.rect(lx + 2, oy + 7, 1, 1, c.warn)
-    nitro.put(lx + 4, oy + 7, "Amarelo: Prioritario", c.text, c.panel, lw - 6)
-    nitro.rect(lx + 2, oy + 9, 1, 1, c.ok)
-    nitro.put(lx + 4, oy + 9, "Verde: Normal", c.text, c.panel, lw - 6)
+    -- legenda de triagem (linha 10)
+    nitro.rect(ox + 1, oy + 9, w - 2, 1, c.panel)
+    nitro.rect(ox + 2, oy + 9, 1, 1, c.err)
+    nitro.put(ox + 4, oy + 9, "Emergencia", c.text, c.panel, 12)
+    nitro.rect(ox + 17, oy + 9, 1, 1, c.warn)
+    nitro.put(ox + 19, oy + 9, "Prioritario", c.text, c.panel, 12)
+    nitro.rect(ox + 33, oy + 9, 1, 1, c.ok)
+    nitro.put(ox + 35, oy + 9, "Normal", c.text, c.panel, 10)
 
-    -- tabela das ultimas chamadas (linhas 13-19)
-    nitro.rect(ox + 1, oy + 13, w - 2, 7, c.panel)
-    nitro.rect(ox + 1, oy + 13, w - 2, 1, c.accent)
-    nitro.put(ox + 3, oy + 13, "SENHA", c.bg, c.accent, 8)
-    nitro.put(ox + 14, oy + 13, "SETOR / ESPECIALIDADE", c.bg, c.accent, 26)
-    nitro.put(ox + 42, oy + 13, "GUICHE", c.bg, c.accent, 10)
-    nitro.put(ox + 56, oy + 13, "STATUS", c.bg, c.accent, 10)
+    -- tabela das ultimas chamadas (linhas 11-16)
+    nitro.rect(ox + 1, oy + 10, w - 2, 7, c.panel)
+    nitro.rect(ox + 1, oy + 10, w - 2, 1, c.accent)
+    nitro.put(ox + 2, oy + 10, "SENHA", c.bg, c.accent, 7)
+    nitro.put(ox + 10, oy + 10, "SETOR", c.bg, c.accent, 14)
+    nitro.put(ox + 27, oy + 10, "GUICHE", c.bg, c.accent, 8)
+    nitro.put(ox + 38, oy + 10, "STATUS", c.bg, c.accent, 10)
     for i = 1, 5 do
       local it = self.hist and self.hist[i]
-      local y = oy + 13 + i
+      local y = oy + 10 + i
       if it then
         local cor = corRisco(c, it.risco)
-        nitro.put(ox + 3, y, it.id, cor, c.panel, 10)
-        nitro.put(ox + 14, y, (RISCO[it.risco] and RISCO[it.risco].setor) or "Normal", c.text, c.panel, 26)
-        nitro.put(ox + 42, y, it.guiche, c.text, c.panel, 10)
-        nitro.put(ox + 56, y, "CHAMADO", c.text, c.panel, 16)
+        nitro.put(ox + 2, y, it.id, cor, c.panel, 7)
+        nitro.put(ox + 10, y, (RISCO[it.risco] and RISCO[it.risco].setor) or "Normal", c.text, c.panel, 16)
+        nitro.put(ox + 27, y, it.guiche, c.text, c.panel, 8)
+        nitro.put(ox + 38, y, "CHAMADO", c.text, c.panel, 12)
       end
     end
 
+    -- ID deste painel (linha 18): o operador copia isso para /guiche painel
+    nitro.put(ox + 1, oy + h - 2, "ID deste painel: " .. tostring(self.meuId or "-"), c.accent, fundo, w - 2)
+
     -- rodape com aviso (ultima linha)
     nitro.rect(ox, oy + h - 1, w, 1, c.accent)
-    nitro.put(ox + 2, oy + h - 1, "FAVOR AGUARDAR SUA SENHA SER CHAMADA. APRESENTE DOCUMENTO COM FOTO AO SER CHAMADO.", c.bg, c.accent, w - 4)
+    nitro.put(ox + 1, oy + h - 1, "AGUARDE SUA SENHA SER CHAMADA. APRESENTE DOCUMENTO COM FOTO.", c.bg, c.accent, w - 2)
   end,
 
   -- chegam so as mensagens da porta 5020 (o sistema ja filtra pelas portas abertas)
