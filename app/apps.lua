@@ -9,7 +9,7 @@ return {
  { name = "Fuga Radiação", file = "fuga_radiacao.lua", desc = "Fuga de radiacao 2D com escudos e recorde", cat = "Jogos", ver = "1.3" },
  { name = "drive Nitro", file = "drive_nitro.lua", desc = "Armazenamento de arquivos por computador", cat = "ferramentas", ver = "1.1" },
 { name = "drive Cliente", file = "drive_cliente.lua", desc = "Baixa e envia arquivos do Drive Nitro", cat = "ferramentas", ver = "1.2" },
- { name = "NINA", file = "nina.lua", desc = "Chatbot didatico de Markov", cat = "educacao", ver = "1.3" },
+ { name = "NINA", file = "nina.lua", desc = "Chatbot didatico de Markov", cat = "educacao", ver = "1.4" },
   { name = "NitroSnap", file = "NitroSnap.lua", desc = "Backup de arquivos do usuario e verificacao do sistema", cat = "ferramentas", ver = "1.1" },
  { name = "GuicheControl", file = "guiche.lua", desc = "Controla a fila de senhas", cat = "ferramentas", ver = "2.4" },
  { name = "PainelSenhas", file = "painel.lua", desc = "Painel de chamadas da fila", cat = "ferramentas", ver = "2.4" },
