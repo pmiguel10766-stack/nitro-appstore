@@ -1,7 +1,29 @@
 -- name: Drive Nitro
 -- desc: Armazenamento de arquivos por computador pela rede
--- ver: 1.1
--- Limites: Rede local (sem fio ou cabo). Requer app aberto. Pasta /Download/drive/<pc>/. Arquivos apenas guardados (nunca executados). Senha em texto puro.
+-- ver: 2.0
+-- Limites: Rede local (sem fio ou cabo). Requer app aberto. Pasta /Download/drive/<pc>/.
+-- Arquivos apenas guardados (nunca executados). Senha em texto puro.
+
+local PORTA = 5010
+
+-- Paleta NOC / Servidor
+local PAL = {
+  bg       = 0x090E17,
+  header   = 0x0F172A,
+  card     = 0x111C2D,
+  cardHead = 0x1E293B,
+  rowA     = 0x142238,
+  rowB     = 0x0F1929,
+  text     = 0xF1F5F9,
+  cyan     = 0x38BDF8,
+  dim      = 0x64748B,
+  ok       = 0x10B981,
+  warn     = 0xF59E0B,
+  err      = 0xEF4444,
+  gold     = 0xFBBF24,
+  btnBg    = 0x2563EB,
+  footer   = 0x1E293B,
+}
 
 local function splitPipe(str, maxParts)
   local out = {}
@@ -51,82 +73,74 @@ local function validFileName(s)
 end
 
 local function makeNet(nitro)
-  local wireless = false
-  if nitro.net and type(nitro.net.card) == "function" then
-    local ok, res = pcall(nitro.net.card)
-    if ok and res then wireless = true end
+  local api = { mode = "sem placa", portOpen = false, _sendFn = nil }
+
+  api.id = function()
+    if nitro.net and type(nitro.net.id) == "function" then
+      local ok, id = pcall(nitro.net.id)
+      if ok and id ~= nil and tostring(id) ~= "" then
+        return tostring(id)
+      end
+    end
+    return (api.mode == "com fio") and "Placa com fio (local)" or "sem-id"
   end
 
-  local api = {}
-  if wireless then
-    api.mode = "wireless"
-    api.id = function()
-      if nitro.net and type(nitro.net.id) == "function" then
-        local ok, id = pcall(nitro.net.id)
-        if ok and id ~= nil then return tostring(id) end
-      end
-      return "sem-id"
-    end
-    api.open = function(port)
-      if nitro.net and type(nitro.net.door) == "function" then
-        local ok, res = pcall(nitro.net.door, port)
-        return ok and (res == true or res == nil)
-      end
-      return false
-    end
-    api.send = function(addr, port, msg)
-      if type(msg) ~= "string" or #msg > 1800 then return false end
-      if nitro.net and type(nitro.net.sendDoor) == "function" then
-        local ok, res = pcall(nitro.net.sendDoor, addr, port, msg)
-        return ok and (res == true or res == nil)
-      end
-      return false
-    end
-  else
-    api.mode = "wired"
-    api.id = function()
-      if nitro.wired and type(nitro.wired.card) == "function" then
-        local ok, c = pcall(nitro.wired.card)
-        if ok and type(c) == "table" and c.address then
-          return tostring(c.address)
+  api.open = function(port)
+    if nitro.net and type(nitro.net.card) == "function" then
+      local okC, hasW = pcall(nitro.net.card)
+      if okC and hasW and type(nitro.net.door) == "function" then
+        local pOk, okD = pcall(nitro.net.door, port)
+        if pOk and okD then
+          api.mode = "sem fio"
+          api.portOpen = true
+          api._sendFn = nitro.net.sendDoor
+          return true
         end
       end
-      if nitro.net and type(nitro.net.id) == "function" then
-        local ok, id = pcall(nitro.net.id)
-        if ok and id ~= nil then return tostring(id) end
-      end
-      return "sem-id"
     end
-    api.open = function(port)
-      if nitro.wired and type(nitro.wired.door) == "function" then
-        local ok, res = pcall(nitro.wired.door, port)
-        return ok and (res == true or res == nil)
+    if nitro.wired and type(nitro.wired.card) == "function" then
+      local okC, hasWd = pcall(nitro.wired.card)
+      if okC and hasWd and type(nitro.wired.door) == "function" then
+        local pOk, okD = pcall(nitro.wired.door, port)
+        if pOk and okD then
+          api.mode = "com fio"
+          api.portOpen = true
+          api._sendFn = nitro.wired.send
+          return true
+        end
       end
-      return false
     end
-    api.send = function(addr, port, msg)
-      if type(msg) ~= "string" or #msg > 1800 then return false end
-      if nitro.wired and type(nitro.wired.send) == "function" then
-        local ok, res = pcall(nitro.wired.send, addr, port, msg)
-        return ok and (res == true or res == nil)
-      end
-      return false
-    end
+    api.portOpen = false
+    return false
   end
+
+  api.send = function(addr, port, msg)
+    if not api.portOpen or type(api._sendFn) ~= "function" then return false end
+    if type(msg) ~= "string" or #msg > 1800 then return false end
+    local pOk, okS = pcall(api._sendFn, addr, port, msg)
+    return pOk and (okS == true)
+  end
+
   return api
+end
+
+local function addBtn(btns, nitro, x, y, w, label, fg, bg, action)
+  nitro.rect(x, y, w, 1, bg)
+  nitro.put(x + 1, y, label, fg, bg, math.max(1, w - 2))
+  btns[#btns + 1] = { x = x, y = y, w = w, action = action }
 end
 
 return {
   title = "Drive Nitro",
-  w = 60,
-  h = 20,
+  w = 78,
+  h = 24,
 
   _init = function(self, nitro)
     if self._inited then return end
     self._inited = true
     self.netApi = makeNet(nitro)
+    self.portOpen = self.netApi.open(PORTA)
     self.serverId = self.netApi.id()
-    self.portOpen = self.netApi.open(5010)
     self.password = ""
     self.editingPass = false
     self.passBuf = ""
@@ -139,7 +153,7 @@ return {
 
     self:_ensureBaseDirs(nitro)
     self:_refreshPcs(nitro)
-    self:_log(self.portOpen and "Porta 5010 aberta" or "Falha ao abrir 5010")
+    self:_log(self.portOpen and ("Porta " .. PORTA .. " aberta (" .. self.netApi.mode .. ")") or ("Falha ao abrir porta " .. PORTA))
   end,
 
   _log = function(self, txt)
@@ -201,12 +215,12 @@ return {
 
   _send = function(self, addr, msg)
     if not self.portOpen then return false end
-    return self.netApi.send(addr, 5010, msg)
+    return self.netApi.send(addr, PORTA, msg)
   end,
 
   _sendErr = function(self, addr, reason)
     self:_send(addr, "ERR|" .. tostring(reason))
-    self:_log("ERR->" .. string.sub(tostring(addr), 1, 8) .. ": " .. tostring(reason))
+    self:_log("ERR " .. string.sub(tostring(addr), 1, 8) .. ": " .. tostring(reason))
   end,
 
   _handleAuth = function(self, addr, pcName, pass, nitro)
@@ -423,7 +437,7 @@ return {
   onModem = function(self, addr, port, dist, msg, nitro)
     self:_init(nitro)
     if not self.portOpen then return end
-    if port ~= nil and port ~= 5010 then return end
+    if port ~= nil and port ~= PORTA then return end
     if type(msg) ~= "string" then return end
 
     local p = splitPipe(msg, 4)
@@ -434,17 +448,16 @@ return {
     elseif cmd == "LIST" then
       self:_handleList(addr, nitro)
     elseif cmd == "PUT" then
-      local fullPut = splitPipe(msg, 4)
-      self:_handlePut(addr, fullPut[2] or "", fullPut[3] or "", fullPut[4] or "")
+      self:_handlePut(addr, p[2] or "", p[3] or "", p[4] or "")
     elseif cmd == "CHUNK" then
-      local chunkParts = splitPipe(msg, 3)
-      self:_handleChunk(addr, chunkParts[2] or "", chunkParts[3] or "")
+      local cp = splitPipe(msg, 3)
+      self:_handleChunk(addr, cp[2] or "", cp[3] or "")
     elseif cmd == "END" then
-      local endParts = splitPipe(msg, 2)
-      self:_handleEnd(addr, endParts[2] or "", nitro)
+      local ep = splitPipe(msg, 2)
+      self:_handleEnd(addr, ep[2] or "", nitro)
     elseif cmd == "GET" then
-      local getParts = splitPipe(msg, 2)
-      self:_handleGet(addr, getParts[2] or "", nitro)
+      local gp = splitPipe(msg, 2)
+      self:_handleGet(addr, gp[2] or "", nitro)
     else
       self:_sendErr(addr, "comando desconhecido")
     end
@@ -490,6 +503,10 @@ return {
       end
       return true
     elseif code == 63 then
+      if not self.portOpen then
+        self.portOpen = self.netApi.open(PORTA)
+        self.serverId = self.netApi.id()
+      end
       self:_refreshPcs(nitro)
       self:_log("Atualizado (" .. tostring(#self.pcs) .. " PCs)")
       return true
@@ -500,79 +517,138 @@ return {
 
   onTouch = function(self, x, y, nitro)
     self:_init(nitro)
-    local btnLabel = "[Definir senha]"
-    local bx = (self.w or 60) - #btnLabel - 1
-    if y == 1 and x >= bx and x < bx + #btnLabel then
-      self.editingPass = true
-      self.passBuf = self.password
-      return true
+    if self._btns then
+      for _, b in ipairs(self._btns) do
+        if y == b.y and x >= b.x and x < b.x + b.w then
+          if b.action == "pass" then
+            self.editingPass = true
+            self.passBuf = self.password
+          elseif b.action == "refresh" then
+            if not self.portOpen then
+              self.portOpen = self.netApi.open(PORTA)
+              self.serverId = self.netApi.id()
+            end
+            self:_refreshPcs(nitro)
+            self:_log("Atualizado (" .. tostring(#self.pcs) .. " PCs)")
+          end
+          return true
+        end
+      end
     end
     return false
   end,
 
   body = function(self, nitro)
     self:_init(nitro)
-    local c = nitro.colors
-    local w = self.w or 60
-    local h = self.h or 20
+    local ox, oy = self.x + 1, self.y + 1
+    local w = math.max(46, (self.w or 78) - 2)
+    local h = math.max(16, (self.h or 24) - 2)
+    self._btns = {}
 
-    nitro.rect(1, 1, w, h, c.bg)
+    nitro.rect(ox, oy, w, h, PAL.bg)
 
-    local portTxt = self.portOpen and "5010:ABERTA" or "5010:FECHADA"
-    local portCol = self.portOpen and c.ok or c.err
-    local idShort = string.sub(tostring(self.serverId), 1, 16)
-    nitro.put(2, 1, "Srv:" .. idShort, c.accent, c.bg, 26)
-    nitro.put(29, 1, portTxt, portCol, c.bg, 13)
+    -- Cabecalho NOC (2 linhas)
+    nitro.rect(ox, oy, w, 2, PAL.header)
+    nitro.put(ox + 2, oy, "▣ DRIVE NITRO SERVER", PAL.cyan, PAL.header, 24)
 
-    local btnLabel = "[Definir senha]"
-    local bx = w - #btnLabel - 1
-    nitro.rect(bx, 1, #btnLabel, 1, self.editingPass and c.accent or c.panel)
-    nitro.put(bx, 1, btnLabel, self.editingPass and c.bg or c.text, self.editingPass and c.accent or c.panel)
+    local portTxt = self.portOpen and ("● PORTA " .. PORTA .. " ABERTA") or ("● PORTA " .. PORTA .. " FECHADA")
+    local portCor = self.portOpen and PAL.ok or PAL.err
 
-    local passTxt = (self.password ~= "") and "com senha" or "sem senha"
-    local stats = string.format("PCs:%d | Arq:%d | %s", #self.pcs, self.totalFiles, passTxt)
-    nitro.put(2, 2, stats, c.dim, c.bg, w - 3)
+    local passBtn = "Definir senha"
+    local refBtn  = "↻ F5"
+    local bxRight = ox + w - 2
+    addBtn(self._btns, nitro, bxRight - #passBtn - 1, oy, #passBtn + 2, passBtn,
+      PAL.text, self.editingPass and PAL.btnBg or PAL.cardHead, "pass")
+    addBtn(self._btns, nitro, bxRight - #passBtn - #refBtn - 4, oy, #refBtn + 2, refBtn,
+      PAL.cyan, PAL.cardHead, "refresh")
 
-    local pcW = 27
-    local listH = 12
-    nitro.rect(2, 3, pcW, listH + 2, c.panel)
-    nitro.put(3, 3, "PCs (/Download/drive/)", c.accent, c.panel, pcW - 2)
+    local pPos = bxRight - #passBtn - #refBtn - #portTxt - 6
+    if pPos > ox + 24 then
+      nitro.put(pPos, oy, portTxt, portCor, PAL.header, #portTxt)
+    end
 
+    -- Linha 2: ID completo do servidor (36 chars)
+    nitro.put(ox + 2, oy + 1, "ID: " .. tostring(self.serverId), PAL.gold, PAL.header, w - 4)
+
+    -- Barra de telemetria (linha 3)
+    local sessCount = 0
+    for _, s in pairs(self.sessions) do
+      if s and s.auth then sessCount = sessCount + 1 end
+    end
+    local authTxt = (self.password ~= "") and "Protegido por senha" or "Acesso aberto (sem senha)"
+    local stats = string.format("PCs: %d  |  Arquivos: %d  |  Sessoes: %d  |  %s",
+      #self.pcs, self.totalFiles, sessCount, authTxt)
+    nitro.put(ox + 2, oy + 2, stats, PAL.dim, PAL.bg, w - 4)
+
+    -- Area principal em 2 colunas
+    local mainY = oy + 3
+    local mainH = math.max(8, h - 6)
+    local pcW = math.floor((w - 3) * 0.38)
+    local logW = (w - 3) - pcW
+    local pcX = ox + 1
+    local logX = pcX + pcW + 1
+
+    -- Coluna Esquerda: PCs (/Download/drive/)
+    nitro.rect(pcX, mainY, pcW, mainH, PAL.card)
+    nitro.rect(pcX, mainY, pcW, 1, PAL.cardHead)
+    nitro.put(pcX + 1, mainY, "CLIENTES (/drive/)", PAL.cyan, PAL.cardHead, pcW - 2)
+
+    local visRows = mainH - 1
     if #self.pcs == 0 then
-      nitro.put(4, 5, "(nenhum PC ainda)", c.dim, c.panel, pcW - 4)
+      nitro.put(pcX + 2, mainY + 2, "(nenhum PC conectado)", PAL.dim, PAL.card, pcW - 4)
     else
-      for i = 1, listH do
+      local ativos = {}
+      for _, s in pairs(self.sessions) do
+        if s and s.auth and s.pc then ativos[s.pc] = true end
+      end
+      for i = 1, visRows do
         local idx = self.scroll + i
-        local y = 3 + i
+        local ry = mainY + i
+        local rowBg = (i % 2 == 1) and PAL.rowA or PAL.rowB
+        nitro.rect(pcX, ry, pcW, 1, rowBg)
         if idx <= #self.pcs then
           local item = self.pcs[idx]
-          local line = string.format("%s (%d)", item.name, item.count)
-          nitro.put(3, y, line, c.text, c.panel, pcW - 2)
+          local online = ativos[item.name]
+          nitro.put(pcX + 1, ry, online and "●" or "○", online and PAL.ok or PAL.dim, rowBg, 1)
+          local countStr = tostring(item.count) .. " arq"
+          nitro.put(pcX + 3, ry, item.name, PAL.text, rowBg, pcW - #countStr - 5)
+          nitro.put(pcX + pcW - #countStr - 1, ry, countStr, PAL.cyan, rowBg, #countStr)
         end
       end
     end
 
-    local logX = 30
-    local logW = w - logX
-    nitro.rect(logX, 3, logW, listH + 2, c.panel)
-    nitro.put(logX + 1, 3, "Log de eventos", c.accent, c.panel, logW - 2)
+    -- Coluna Direita: Log de eventos em tempo real
+    nitro.rect(logX, mainY, logW, mainH, PAL.card)
+    nitro.rect(logX, mainY, logW, 1, PAL.cardHead)
+    nitro.put(logX + 1, mainY, "LOG DE EVENTOS", PAL.cyan, PAL.cardHead, logW - 2)
 
-    local startLog = math.max(1, #self.logs - listH + 1)
-    for i = 0, listH - 1 do
+    local startLog = math.max(1, #self.logs - visRows + 1)
+    for i = 0, visRows - 1 do
       local lIdx = startLog + i
-      local y = 4 + i
+      local ry = mainY + 1 + i
+      local rowBg = (i % 2 == 0) and PAL.rowA or PAL.rowB
+      nitro.rect(logX, ry, logW, 1, rowBg)
       if lIdx <= #self.logs then
-        nitro.put(logX + 1, y, self.logs[lIdx], c.text, c.panel, logW - 2)
+        local txt = self.logs[lIdx]
+        local cor = PAL.text
+        if txt:find("^ERR") or txt:find("Falha") then cor = PAL.err
+        elseif txt:find("^SALVO") or txt:find("^GET") or txt:find("aberta") then cor = PAL.ok
+        elseif txt:find("^AUTH") then cor = PAL.cyan
+        elseif txt:find("^PUT") then cor = PAL.gold
+        end
+        nitro.put(logX + 1, ry, txt, cor, rowBg, logW - 2)
       end
     end
 
-    nitro.rect(2, 17, w - 2, 2, c.panel)
+    -- Rodape / Edicao de senha
+    local footY = oy + h - 2
+    nitro.rect(ox + 1, footY, w - 2, 2, PAL.footer)
     if self.editingPass then
-      nitro.put(3, 17, "Nova senha (Enter salva, Esc cancela):", c.warn, c.panel, w - 4)
-      nitro.put(3, 18, self.passBuf .. "_", c.text, c.panel, w - 4)
+      nitro.put(ox + 2, footY, "Nova senha (Enter salva, Esc cancela, vazio remove):", PAL.gold, PAL.footer, w - 4)
+      nitro.put(ox + 2, footY + 1, self.passBuf .. "_", PAL.text, PAL.footer, w - 4)
     else
-      nitro.put(3, 17, "Setas: rolar | F5: atualizar | Esc: fechar", c.dim, c.panel, w - 4)
-      nitro.put(3, 18, "Modo: " .. tostring(self.netApi.mode) .. " | Max 64KB / 60 partes", c.dim, c.panel, w - 4)
+      nitro.put(ox + 2, footY, "Setas: rolar PCs | F5: atualizar | Clique [Definir senha] | Esc: sair", PAL.text, PAL.footer, w - 4)
+      nitro.put(ox + 2, footY + 1, "Rede: " .. tostring(self.netApi.mode) .. " | Pasta: /Download/drive/<pc>/ | Max 64KB", PAL.dim, PAL.footer, w - 4)
     end
   end
 }
