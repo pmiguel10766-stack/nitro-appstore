@@ -1,63 +1,65 @@
 -- name: NINA
 -- desc: Chatbot didatico de Markov (aprende com seus textos)
--- ver: 1.3
+-- ver: 2.0
 -- LIMITES:
 -- - Nao e uma IA de verdade: nao entende o significado. Gera frases pela ordem das palavras que aprendeu.
 -- - Aprende so com o que esta em /Download/nina/ e com o que voce digita.
 -- - Tudo fica salvo em arquivos .txt locais, sem internet.
 
--- Caminhos e limites de seguranca/desempenho
 local DIR_BASE = "/Download/nina"
 local DIR_TREINO = "/Download/nina/treino"
 local ARQ_MEMORIA = "/Download/nina/memoria.txt"
 
 local MAX_ARQUIVOS_TREINO = 40
-local MAX_BYTES_TREINO = 16384   -- 16 KB por arquivo de treino
-local MAX_FRASES_MEMORIA = 300   -- limite de frases em memoria.txt
-local MAX_BYTES_MEMORIA = 61440  -- 60 KB maximos em memoria.txt
+local MAX_BYTES_TREINO = 16384
+local MAX_FRASES_MEMORIA = 300
+local MAX_BYTES_MEMORIA = 61440
 local MAX_PALAVRAS_RESPOSTA = 20
 
--- Semente fixa (so para testes repetiveis). false = respostas variam a cada mensagem.
 local SEMENTE_DEMO = false
 
--- Moderacao simples: palavras bloqueadas nao entram na memoria nem nas respostas
-local BLOQUEADAS = {
-  idiota = true,
-  burro = true,
-  burra = true,
-  otario = true,
-  otaria = true,
-  imbecil = true,
-  estupido = true,
-  estupida = true,
-  babaca = true,
-  trouxa = true,
-  palhaco = true,
-  lixo = true,
-  inutil = true,
-  nojento = true,
-  maldito = true,
-  maldita = true,
+-- Paleta estilo IA (Gemini / ChatGPT Dark)
+local PAL = {
+  bg         = 0x0B0F19,
+  sidebar    = 0x111827,
+  header     = 0x0F172A,
+  card       = 0x161F30,
+  userBubble = 0x1D4ED8,
+  inputBg    = 0x1E293B,
+  btnBg      = 0x1F2937,
+  btnDanger  = 0x3F1D24,
+  border     = 0x334155,
+  accent     = 0x38BDF8,
+  sparkle    = 0xA78BFA,
+  ok         = 0x34D399,
+  warn       = 0xFBBF24,
+  err        = 0xF87171,
+  text       = 0xF8FAFC,
+  dim        = 0x94A3B8,
 }
 
--- Estado interno local (nenhuma variavel global)
+local BLOQUEADAS = {
+  idiota = true, burro = true, burra = true, otario = true, otaria = true,
+  imbecil = true, estupido = true, estupida = true, babaca = true, trouxa = true,
+  palhaco = true, lixo = true, inutil = true, nojento = true, maldito = true, maldita = true,
+}
+
 local estado = {
   carregado = false,
-  proximo = {},       -- grafo de Markov: proximo[palavra] = { prox1, prox2, ... }
-  inicios = {},       -- palavras que comecam frases no treino/memoria
-  totalPalavras = 0,  -- quantidade de palavras distintas no grafo
-  memoria = {},       -- linhas salvas em memoria.txt
-  memoriaBytes = 0,   -- tamanho atual de memoria.txt (evita concatenar tudo a cada envio)
-  historico = {},     -- mensagens exibidas na tela: { autor, texto }
-  entrada = "",       -- texto atual no campo de digitacao
-  interacoes = 0,     -- contador usado na semente da aleatoriedade
+  proximo = {},
+  inicios = {},
+  totalPalavras = 0,
+  memoria = {},
+  memoriaBytes = 0,
+  historico = {},
+  entrada = "",
+  interacoes = 0,
   ultimaInicial = "-",
-  status = "",
+  status = "Pronta",
   statusCor = "dim",
   mostrouIntro = false,
 }
 
--- Converte argumentos de comando (string ou tabela) em texto simples
 local function normalizarArgs(args)
   if type(args) == "table" then
     return table.concat(args, " ")
@@ -67,7 +69,6 @@ local function normalizarArgs(args)
   return ""
 end
 
--- Remove espacos extras e quebras de linha para guardar uma frase por linha
 local function limparLinha(texto)
   local limpo = texto:gsub("[\r\n\t]+", " ")
   limpo = limpo:gsub("%s+", " ")
@@ -75,9 +76,6 @@ local function limparLinha(texto)
   return limpo
 end
 
--- ETAPA 1: TOKENIZACAO
--- Separa o texto em palavras (letras e numeros) em minusculas, ignorando
--- palavras de 1 caractere, e preserva pontuacao terminal (., !, ?).
 local function tokenizar(texto)
   local tokens = {}
   local minusculo = texto:lower()
@@ -102,7 +100,6 @@ local function tokenizar(texto)
   return tokens
 end
 
--- Extrai apenas as palavras validas (>= 2 caracteres) de um texto
 local function extrairPalavras(texto)
   local palavras = {}
   for p in texto:lower():gmatch("[a-z0-9]+") do
@@ -113,19 +110,13 @@ local function extrairPalavras(texto)
   return palavras
 end
 
--- Verifica se alguma palavra do texto esta na lista de moderacao
 local function contemBloqueada(palavras)
   for i = 1, #palavras do
-    if BLOQUEADAS[palavras[i]] then
-      return true
-    end
+    if BLOQUEADAS[palavras[i]] then return true end
   end
   return false
 end
 
--- ETAPA 2: CONSTRUCAO DO GRAFO (CADEIA DE MARKOV DE ORDEM 1)
--- Para cada par consecutivo (a, b), adiciona b em proximo[a].
--- Repeticoes aumentam o peso estatistico das combinacoes mais frequentes.
 local function adicionarAresta(a, b)
   local lista = estado.proximo[a]
   if not lista then
@@ -145,13 +136,10 @@ local function indexarTexto(texto)
     for i = 1, #tokens do
       local tok = tokens[i]
       if tok == "." or tok == "!" or tok == "?" then
-        if anterior then
-          adicionarAresta(anterior, tok)
-        end
+        if anterior then adicionarAresta(anterior, tok) end
         anterior = nil
         inicioFrase = true
       elseif BLOQUEADAS[tok] then
-        -- Ignora palavra bloqueada e quebra a ligacao para nao sugeri-la
         anterior = nil
         inicioFrase = true
       else
@@ -159,23 +147,17 @@ local function indexarTexto(texto)
           estado.inicios[#estado.inicios + 1] = tok
           inicioFrase = false
         end
-        if anterior then
-          adicionarAresta(anterior, tok)
-        end
+        if anterior then adicionarAresta(anterior, tok) end
         anterior = tok
       end
     end
 
-    -- Fecha a frase no fim da linha para permitir parada natural na caminhada
     if anterior then
       adicionarAresta(anterior, ".")
     end
   end
 end
 
--- ETAPA 3: MEMORIA E CARREGAMENTO DE ARQUIVOS
--- Garante pastas, le ate 40 arquivos de treino (max 16 KB cada) e memoria.txt.
--- O grafo nunca e salvo pronto: e sempre reconstruido a partir dos textos.
 local function garantirPastas(nitro)
   nitro.mkdir(DIR_BASE)
   nitro.mkdir(DIR_TREINO)
@@ -190,14 +172,11 @@ local function carregarTudo(nitro)
   estado.memoria = {}
   estado.memoriaBytes = 0
 
-  -- 1. Ler arquivos de treino em /Download/nina/treino/*.txt
   local arquivos = nitro.listDir(DIR_TREINO)
   local lidos = 0
   if type(arquivos) == "table" then
     for i = 1, #arquivos do
-      if lidos >= MAX_ARQUIVOS_TREINO then
-        break
-      end
+      if lidos >= MAX_ARQUIVOS_TREINO then break end
       local nome = arquivos[i]
       if type(nome) == "string" then
         nome = nome:gsub("/$", "")
@@ -215,7 +194,6 @@ local function carregarTudo(nitro)
     end
   end
 
-  -- 2. Ler memoria das conversas em /Download/nina/memoria.txt
   local memTexto = nitro.readFile(ARQ_MEMORIA)
   if type(memTexto) == "string" and #memTexto > 0 then
     for linha in memTexto:gmatch("[^\r\n]+") do
@@ -241,29 +219,16 @@ local function garantirCarregado(nitro)
   end
 end
 
--- Aprendizado continuo: valida moderacao, tamanho minimo e repeticao antes de gravar
 local function aprenderFrase(texto, nitro)
   garantirCarregado(nitro)
   local limpa = limparLinha(texto)
-  if #limpa == 0 then
-    return false, "frase vazia"
-  end
+  if #limpa == 0 then return false, "frase vazia" end
 
   local palavras = extrairPalavras(limpa)
+  if contemBloqueada(palavras) then return false, "palavra bloqueada" end
+  if #palavras < 3 then return false, "use pelo menos 3 palavras" end
 
-  -- Moderacao: nao grava frases com palavras bloqueadas
-  if contemBloqueada(palavras) then
-    return false, "palavra bloqueada"
-  end
-
-  -- Nao grava frases com menos de 3 palavras
-  if #palavras < 3 then
-    return false, "use pelo menos 3 palavras"
-  end
-
-  -- Nao grava frases que sejam apenas repeticao de uma unica palavra
-  local vistas = {}
-  local distintas = 0
+  local vistas, distintas = {}, 0
   for i = 1, #palavras do
     local p = palavras[i]
     if not vistas[p] then
@@ -271,17 +236,11 @@ local function aprenderFrase(texto, nitro)
       distintas = distintas + 1
     end
   end
-  if distintas <= 1 then
-    return false, "apenas repeticao"
-  end
+  if distintas <= 1 then return false, "apenas repeticao" end
 
-  -- Limite de 60 KB: conta o tamanho acumulado em vez de concatenar tudo
   local novoTamanho = estado.memoriaBytes + #limpa + 1
-  if novoTamanho > MAX_BYTES_MEMORIA then
-    return false, "memoria cheia (60 KB)"
-  end
+  if novoTamanho > MAX_BYTES_MEMORIA then return false, "memoria cheia (60 KB)" end
 
-  -- Mantem no maximo 300 frases, descartando as mais antigas
   while #estado.memoria >= MAX_FRASES_MEMORIA do
     local removida = table.remove(estado.memoria, 1)
     estado.memoriaBytes = estado.memoriaBytes - #removida - 1
@@ -289,14 +248,12 @@ local function aprenderFrase(texto, nitro)
   estado.memoria[#estado.memoria + 1] = limpa
   estado.memoriaBytes = estado.memoriaBytes + #limpa + 1
 
-  -- Adiciona ao grafo imediatamente e persiste em memoria.txt
   indexarTexto(limpa)
   garantirPastas(nitro)
   nitro.writeFile(ARQ_MEMORIA, table.concat(estado.memoria, "\n"))
   return true, "Aprendido."
 end
 
--- Apaga memoria.txt e reconstroi o grafo somente com os textos de treino
 local function esquecerTudo(nitro)
   garantirPastas(nitro)
   nitro.writeFile(ARQ_MEMORIA, "")
@@ -305,16 +262,12 @@ local function esquecerTudo(nitro)
   carregarTudo(nitro)
 end
 
--- ETAPA 4: CAMINHADA NO GRAFO (GERACAO DA RESPOSTA)
--- Escolhe a palavra inicial a partir da mensagem do usuario (ou dos inicios do treino)
--- e caminha aleatoriamente pelas proximas palavras ate parar.
 local function gerarResposta(mensagemUsuario)
   if estado.totalPalavras == 0 or #estado.inicios == 0 then
     estado.ultimaInicial = "-"
     return "Ainda nao aprendi textos. Digite frases ou coloque arquivos .txt em /Download/nina/treino/."
   end
 
-  -- Semente: fixa so no modo demo; caso contrario muda com a mensagem e o contador
   estado.interacoes = estado.interacoes + 1
   if SEMENTE_DEMO then
     math.randomseed(estado.interacoes)
@@ -322,7 +275,6 @@ local function gerarResposta(mensagemUsuario)
     math.randomseed(estado.interacoes * 31 + #(mensagemUsuario or "") * 7 + estado.totalPalavras)
   end
 
-  -- Escolhe palavra inicial a partir da mensagem do usuario se existir no grafo
   local palavrasMsg = extrairPalavras(mensagemUsuario or "")
   local candidatas = {}
   for i = 1, #palavrasMsg do
@@ -341,36 +293,24 @@ local function gerarResposta(mensagemUsuario)
 
   estado.ultimaInicial = atual
 
-  -- Caminhada de ordem 1: ate 20 palavras, palavra sem sucessora ou sinal terminal
   local geradas = { atual }
   for _ = 1, MAX_PALAVRAS_RESPOSTA - 1 do
     local opcoes = estado.proximo[atual]
-    if not opcoes or #opcoes == 0 then
-      break
-    end
+    if not opcoes or #opcoes == 0 then break end
     local prox = opcoes[math.random(#opcoes)]
-    if prox == "." or prox == "!" or prox == "?" then
-      break
-    end
-    if BLOQUEADAS[prox] then
-      break
-    end
+    if prox == "." or prox == "!" or prox == "?" or BLOQUEADAS[prox] then break end
     geradas[#geradas + 1] = prox
     atual = prox
   end
 
-  -- Formata: primeira letra maiuscula e ponto final
   local frase = table.concat(geradas, " ")
   frase = frase:sub(1, 1):upper() .. frase:sub(2) .. "."
   return frase
 end
 
--- Quebra um texto em linhas que cabem na largura da janela (largura minima 2)
 local function quebrarLinhas(texto, largura)
   local linhas = {}
-  if largura < 2 then
-    largura = 2
-  end
+  if largura < 2 then largura = 2 end
   local restante = texto
   while #restante > largura do
     local corte = largura
@@ -389,10 +329,7 @@ local function quebrarLinhas(texto, largura)
 end
 
 local function adicionarHistorico(autor, texto)
-  estado.historico[#estado.historico + 1] = {
-    autor = autor,
-    texto = texto,
-  }
+  estado.historico[#estado.historico + 1] = { autor = autor, texto = texto }
   while #estado.historico > 60 do
     table.remove(estado.historico, 1)
   end
@@ -401,21 +338,17 @@ end
 local function prepararIntroducao()
   if not estado.mostrouIntro then
     estado.mostrouIntro = true
-    adicionarHistorico("info", "NINA aprende com os textos em /Download/nina/ e com voce.")
-    adicionarHistorico("info", "Ela gera frases pela ordem das palavras (cadeia de Markov).")
-    adicionarHistorico("info", "Limite: nao entende significado, apenas combina palavras.")
+    adicionarHistorico("info", "NINA aprende com textos em /Download/nina/ e com suas mensagens.")
+    adicionarHistorico("info", "Cadeia de Markov: combina palavras sem entender significado.")
   end
 end
 
--- Envia a mensagem digitada, tenta aprender e gera a resposta da NINA
 local function enviarMensagem(nitro)
   local texto = limparLinha(estado.entrada)
   estado.entrada = ""
-  if #texto == 0 then
-    return
-  end
+  if #texto == 0 then return end
 
-  adicionarHistorico("voce", "Voce: " .. texto)
+  adicionarHistorico("voce", texto)
 
   local ok, motivo = aprenderFrase(texto, nitro)
   if ok then
@@ -427,117 +360,174 @@ local function enviarMensagem(nitro)
   end
 
   local resposta = gerarResposta(texto)
-  adicionarHistorico("nina", "NINA: " .. resposta)
+  adicionarHistorico("nina", resposta)
 end
 
--- Definicao do aplicativo para o Nitro OS
+local function addBtn(btns, nitro, x, y, w, label, fg, bg, action)
+  nitro.rect(x, y, w, 1, bg)
+  nitro.put(x + 1, y, label, fg, bg, math.max(1, w - 2))
+  btns[#btns + 1] = { x = x, y = y, w = w, action = action }
+end
+
 return {
   title = "NINA",
-  w = 60,
-  h = 20,
+  w = 78,
+  h = 24,
 
   body = function(self, nitro)
     garantirCarregado(nitro)
     prepararIntroducao()
 
-    local w = self.w or 60
-    local h = self.h or 20
-    local c = nitro.colors
-    -- nitro.put/rect usam coordenadas da TELA: soma a posicao da janela
-    local ox, oy = self.x or 1, self.y or 1
+    local ox, oy = self.x + 1, self.y + 1
+    local w = math.max(46, (self.w or 78) - 2)
+    local h = math.max(16, (self.h or 24) - 2)
+    self._btns = {}
 
-    nitro.rect(ox, oy, w, h, c.bg)
+    nitro.rect(ox, oy, w, h, PAL.bg)
 
-    -- Linha 1: cabecalho com nome e contadores didaticos
-    nitro.rect(ox, oy, w, 1, c.panel)
-    nitro.put(ox + 1, oy, "NINA", c.accent, c.panel, 10)
-    local resumo = "Frases:" .. tostring(#estado.memoria) .. " Palavras:" .. tostring(estado.totalPalavras)
-    local posResumo = w - #resumo
-    if posResumo < 8 then
-      posResumo = 8
+    local hasSide = (w >= 64)
+    local sideW = hasSide and 22 or 0
+    local chatX = hasSide and (ox + sideW + 1) or ox
+    local chatW = hasSide and (w - sideW - 1) or w
+
+    -- Barra lateral estilo ChatGPT / Gemini
+    if hasSide then
+      nitro.rect(ox, oy, sideW, h, PAL.sidebar)
+      nitro.put(ox + 1, oy, "*", PAL.sparkle, PAL.sidebar, 1)
+      nitro.put(ox + 3, oy, "NINA AI", PAL.text, PAL.sidebar, sideW - 4)
+      nitro.put(ox + 3, oy + 1, "Markov v2.0", PAL.dim, PAL.sidebar, sideW - 4)
+
+      addBtn(self._btns, nitro, ox + 1, oy + 3, sideW - 2, "+ Nova conversa", PAL.text, PAL.inputBg, "new_chat")
+
+      -- Card de estatisticas do grafo
+      nitro.rect(ox + 1, oy + 5, sideW - 2, 5, PAL.card)
+      nitro.put(ox + 2, oy + 5, "GRAFO MARKOV", PAL.accent, PAL.card, sideW - 4)
+      nitro.put(ox + 2, oy + 6, "Frases:   " .. tostring(#estado.memoria), PAL.text, PAL.card, sideW - 4)
+      nitro.put(ox + 2, oy + 7, "Palavras: " .. tostring(estado.totalPalavras), PAL.text, PAL.card, sideW - 4)
+      nitro.put(ox + 2, oy + 8, "Inicio:   " .. tostring(estado.ultimaInicial), PAL.sparkle, PAL.card, sideW - 4)
+
+      -- Acoes
+      local actY = oy + h - 5
+      addBtn(self._btns, nitro, ox + 1, actY,     sideW - 2, "Recarregar treino", PAL.accent, PAL.btnBg, "reload")
+      addBtn(self._btns, nitro, ox + 1, actY + 2, sideW - 2, "Esquecer tudo",     PAL.err,    PAL.btnDanger, "forget")
+      nitro.put(ox + 1, oy + h - 1, "Local • Sem internet", PAL.dim, PAL.sidebar, sideW - 2)
     end
-    nitro.put(ox + posResumo, oy, resumo, c.text, c.panel, w - posResumo + 1)
 
-    -- Linha 2: botoes de acao e status curto
-    nitro.rect(ox, oy + 1, w, 1, c.bg)
-    nitro.put(ox + 1, oy + 1, "[Esquecer tudo]", c.err, c.panel, 15)
-    nitro.put(ox + 17, oy + 1, "[Recarregar treino]", c.accent, c.panel, 19)
-    if #estado.status > 0 then
-      local corStatus = c[estado.statusCor] or c.dim
-      nitro.put(ox + 37, oy + 1, estado.status, corStatus, c.bg, w - 37)
+    -- Cabecalho da area de chat
+    nitro.rect(chatX, oy, chatW, 1, PAL.header)
+    nitro.put(chatX + 1, oy, "*", PAL.sparkle, PAL.header, 1)
+    nitro.put(chatX + 3, oy, "NINA", PAL.text, PAL.header, 8)
+    nitro.put(chatX + 8, oy, "(Markov)", PAL.dim, PAL.header, 10)
+
+    local stTxt = estado.status or "Pronta"
+    local stCor = PAL[estado.statusCor] or PAL.dim
+    if #stTxt > 0 and chatW > 22 then
+      nitro.put(chatX + chatW - math.min(#stTxt, chatW - 20) - 1, oy, stTxt, stCor, PAL.header, chatW - 20)
     end
 
-    -- Linhas 3 ate h-2: area de conversa com quebra de linha automatica
-    local inicioChat = oy + 2
-    local fimChat = oy + h - 3
-    local alturaChat = fimChat - inicioChat + 1
-    local larguraChat = w - 2
+    -- Botoes compactos se tela estreita (< 64 cols)
+    local chatTop = oy + 1
+    if not hasSide then
+      nitro.rect(chatX, chatTop, chatW, 1, PAL.sidebar)
+      addBtn(self._btns, nitro, chatX + 1,  chatTop, 15, "Esquecer tudo",     PAL.err,    PAL.btnDanger, "forget")
+      addBtn(self._btns, nitro, chatX + 17, chatTop, 19, "Recarregar treino", PAL.accent, PAL.btnBg,     "reload")
+      chatTop = chatTop + 1
+    end
+
+    -- Area de mensagens com bolhas estilo ChatGPT/Gemini
+    local chatBot = oy + h - 4
+    local alturaChat = math.max(4, chatBot - chatTop + 1)
+    local maxBubbleW = math.max(16, chatW - 6)
 
     local linhasVisiveis = {}
     for i = 1, #estado.historico do
       local item = estado.historico[i]
-      local cor = c.text
       if item.autor == "voce" then
-        cor = c.ok
-      elseif item.autor == "info" then
-        cor = c.dim
-      end
-      local quebradas = quebrarLinhas(item.texto, larguraChat)
-      for j = 1, #quebradas do
-        linhasVisiveis[#linhasVisiveis + 1] = { texto = quebradas[j], cor = cor }
+        local q = quebrarLinhas(item.texto, maxBubbleW - 2)
+        for j = 1, #q do
+          linhasVisiveis[#linhasVisiveis + 1] = { tipo = "voce", texto = q[j], first = (j == 1) }
+        end
+        linhasVisiveis[#linhasVisiveis + 1] = { tipo = "gap" }
+      elseif item.autor == "nina" then
+        linhasVisiveis[#linhasVisiveis + 1] = { tipo = "nina_head" }
+        local q = quebrarLinhas(item.texto, maxBubbleW - 2)
+        for j = 1, #q do
+          linhasVisiveis[#linhasVisiveis + 1] = { tipo = "nina", texto = q[j] }
+        end
+        linhasVisiveis[#linhasVisiveis + 1] = { tipo = "gap" }
+      else
+        local q = quebrarLinhas(item.texto, chatW - 4)
+        for j = 1, #q do
+          linhasVisiveis[#linhasVisiveis + 1] = { tipo = "info", texto = q[j] }
+        end
       end
     end
 
-    local comeco = #linhasVisiveis - alturaChat + 1
-    if comeco < 1 then
-      comeco = 1
-    end
-    local y = inicioChat
+    local comeco = math.max(1, #linhasVisiveis - alturaChat + 1)
+    local y = chatTop
     for i = comeco, #linhasVisiveis do
-      if y > fimChat then
-        break
+      if y > chatBot then break end
+      local ln = linhasVisiveis[i]
+      if ln.tipo == "voce" then
+        local bw = math.min(chatW - 4, math.max(10, #ln.texto + 2))
+        local bx = chatX + chatW - bw - 1
+        nitro.rect(bx, y, bw, 1, PAL.userBubble)
+        nitro.put(bx + 1, y, ln.texto, PAL.text, PAL.userBubble, bw - 2)
+      elseif ln.tipo == "nina_head" then
+        nitro.put(chatX + 1, y, "*", PAL.sparkle, PAL.bg, 1)
+        nitro.put(chatX + 3, y, "NINA", PAL.accent, PAL.bg, 10)
+      elseif ln.tipo == "nina" then
+        local bw = math.min(chatW - 4, #ln.texto + 2)
+        nitro.rect(chatX + 1, y, bw, 1, PAL.card)
+        nitro.put(chatX + 2, y, ln.texto, PAL.text, PAL.card, bw - 2)
+      elseif ln.tipo == "info" then
+        nitro.put(chatX + 2, y, ln.texto, PAL.dim, PAL.bg, chatW - 4)
       end
-      nitro.put(ox + 1, y, linhasVisiveis[i].texto, linhasVisiveis[i].cor, c.bg, larguraChat)
       y = y + 1
     end
 
-    -- Linha h-1: campo de entrada de texto
-    local yInput = oy + h - 2
-    nitro.rect(ox, yInput, w, 1, c.panel)
-    nitro.put(ox + 1, yInput, ">", c.accent, c.panel, 1)
-    local maxVisivel = w - 5
-    local textoInput = estado.entrada
-    if #textoInput > maxVisivel then
-      textoInput = textoInput:sub(#textoInput - maxVisivel + 1)
-    end
-    nitro.put(ox + 3, yInput, textoInput .. "_", c.text, c.panel, maxVisivel + 1)
+    -- Barra de entrada (estilo Gemini/ChatGPT)
+    local yInput = oy + h - 3
+    local sendW = 8
+    local inW = chatW - sendW - 3
+    nitro.rect(chatX + 1, yInput, inW, 2, PAL.inputBg)
+    addBtn(self._btns, nitro, chatX + 2 + inW, yInput, sendW, "Enviar", PAL.bg, PAL.accent, "send")
 
-    -- Linha h: rodape didatico mostrando a palavra inicial e tamanho do grafo
-    local rodape
-    if estado.ultimaInicial ~= "-" then
-      rodape = "Inicio: " .. estado.ultimaInicial .. " | Grafo: " .. tostring(estado.totalPalavras) .. " palavras | Esc: sair"
+    if #estado.entrada == 0 then
+      nitro.put(chatX + 2, yInput, "Converse ou ensine algo para a NINA...", PAL.dim, PAL.inputBg, inW - 2)
     else
-      rodape = "Digite e aperte Enter | Grafo: " .. tostring(estado.totalPalavras) .. " palavras | Esc: sair"
+      local vis = estado.entrada
+      local maxV = inW - 3
+      if #vis > maxV then vis = vis:sub(#vis - maxV + 1) end
+      nitro.put(chatX + 2, yInput, vis .. "_", PAL.text, PAL.inputBg, inW - 2)
     end
-    nitro.rect(ox, oy + h - 1, w, 1, c.bg)
-    nitro.put(ox + 1, oy + h - 1, rodape, c.dim, c.bg, w - 2)
+    nitro.put(chatX + 2, yInput + 1, "Enter: enviar | Esc: sair", PAL.dim, PAL.inputBg, inW - 2)
+
+    -- Rodape
+    nitro.put(chatX + 1, oy + h - 1,
+      "Grafo: " .. tostring(estado.totalPalavras) .. " palavras | Inicio: " .. tostring(estado.ultimaInicial),
+      PAL.dim, PAL.bg, chatW - 2)
   end,
 
   onKey = function(self, char, code, nitro)
     garantirCarregado(nitro)
 
-    -- Esc fecha a janela
     if code == 1 or char == 27 then
       return false
     end
 
-    -- Enter envia a mensagem
     if code == 28 or char == 13 or char == 10 then
       enviarMensagem(nitro)
       return true
     end
 
-    -- Backspace apaga o ultimo caractere
+    if code == 63 then
+      local lidos = carregarTudo(nitro)
+      estado.status = "Treino: " .. tostring(lidos) .. " arq."
+      estado.statusCor = "ok"
+      return true
+    end
+
     if code == 14 or char == 8 then
       if #estado.entrada > 0 then
         estado.entrada = estado.entrada:sub(1, #estado.entrada - 1)
@@ -545,7 +535,6 @@ return {
       return true
     end
 
-    -- Aceita apenas caracteres ASCII imprimiveis
     local byteVal = nil
     if type(char) == "number" then
       byteVal = char
@@ -564,66 +553,59 @@ return {
 
   onTouch = function(self, x, y, nitro)
     garantirCarregado(nitro)
-    -- o clique vem em coordenadas da TELA: converte para posicao dentro da janela
-    local rx = x - (self.x or 1) + 1
-    local ry = y - (self.y or 1) + 1
-
-    if ry == 2 then
-      -- Botao [Esquecer tudo]
-      if rx >= 2 and rx <= 16 then
-        esquecerTudo(nitro)
-        estado.ultimaInicial = "-"
-        estado.status = "Memoria apagada"
-        estado.statusCor = "warn"
-        adicionarHistorico("info", "Memoria apagada. Grafo reconstruido apenas com o treino.")
-        return true
-      end
-
-      -- Botao [Recarregar treino]
-      if rx >= 18 and rx <= 36 then
-        local lidos = carregarTudo(nitro)
-        estado.status = "Treino: " .. tostring(lidos) .. " arq."
-        estado.statusCor = "ok"
-        adicionarHistorico("info", "Treino recarregado (" .. tostring(lidos) .. " arquivos, " .. tostring(estado.totalPalavras) .. " palavras).")
-        return true
+    if self._btns then
+      for _, b in ipairs(self._btns) do
+        if y == b.y and x >= b.x and x < b.x + b.w then
+          if b.action == "send" then
+            enviarMensagem(nitro)
+          elseif b.action == "new_chat" then
+            estado.historico = {}
+            estado.mostrouIntro = false
+            prepararIntroducao()
+            estado.status = "Nova conversa"
+            estado.statusCor = "dim"
+          elseif b.action == "forget" then
+            esquecerTudo(nitro)
+            estado.ultimaInicial = "-"
+            estado.status = "Memoria apagada"
+            estado.statusCor = "warn"
+            adicionarHistorico("info", "Memoria apagada. Grafo reconstruido apenas com o treino.")
+          elseif b.action == "reload" then
+            local lidos = carregarTudo(nitro)
+            estado.status = "Treino: " .. tostring(lidos) .. " arq."
+            estado.statusCor = "ok"
+            adicionarHistorico("info", "Treino recarregado (" .. tostring(lidos) .. " arq., " .. tostring(estado.totalPalavras) .. " palavras).")
+          end
+          return true
+        end
       end
     end
-
     return true
   end,
 
   commands = {
-    -- /nina fala <texto>: responde no Terminal sem abrir a janela
     fala = function(args, nitro)
       garantirCarregado(nitro)
-      local texto = normalizarArgs(args)
-      return gerarResposta(texto)
+      return gerarResposta(normalizarArgs(args))
     end,
 
-    -- /nina ensina <texto>: aprende no Terminal com as mesmas regras de moderacao
     ensina = function(args, nitro)
       garantirCarregado(nitro)
-      local texto = normalizarArgs(args)
-      local ok, msg = aprenderFrase(texto, nitro)
-      if ok then
-        return "Aprendido."
-      end
+      local ok, msg = aprenderFrase(normalizarArgs(args), nitro)
+      if ok then return "Aprendido." end
       return "Nao aprendido: " .. msg .. "."
     end,
 
-    -- /nina recarrega: le de novo os arquivos de /Download/nina/treino/
     recarrega = function(args, nitro)
       local lidos = carregarTudo(nitro)
       return "Treino recarregado: " .. tostring(lidos) .. " arquivo(s), " .. tostring(estado.totalPalavras) .. " palavras."
     end,
 
-    -- /nina esquece: apaga memoria.txt e mantem so o treino
     esquece = function(args, nitro)
       esquecerTudo(nitro)
       return "Memoria apagada. Grafo com " .. tostring(estado.totalPalavras) .. " palavras (so o treino)."
     end,
 
-    -- /nina status: mostra os numeros do grafo e da memoria
     status = function(args, nitro)
       garantirCarregado(nitro)
       return "Palavras no grafo: " .. tostring(estado.totalPalavras) .. " | Frases na memoria: " .. tostring(#estado.memoria) .. " | Memoria: " .. tostring(estado.memoriaBytes) .. " bytes"
