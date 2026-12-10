@@ -8,7 +8,7 @@ return {
  { name = "Cliente NAS", file = "cliente_nas.lua", desc = "Cliente de arquivos pela Rede Local", cat = "Rede", ver = "1.0" },
  { name = "Fuga Radiação", file = "fuga_radiacao.lua", desc = "Fuga de radiacao 2D com escudos e recorde", cat = "Jogos", ver = "1.3" },
  { name = "drive Nitro", file = "drive_nitro.lua", desc = "Armazenamento de arquivos por computador", cat = "ferramentas", ver = "1.1" },
-{ name = "drive Cliente", file = "drive_cliente.lua", desc = "Baixa e envia arquivos do Drive Nitro", cat = "ferramentas", ver = "1.1" },
+{ name = "drive Cliente", file = "drive_cliente.lua", desc = "Baixa e envia arquivos do Drive Nitro", cat = "ferramentas", ver = "1.2" },
  { name = "NINA", file = "nina.lua", desc = "Chatbot didatico de Markov", cat = "educacao", ver = "1.3" },
   { name = "NitroSnap", file = "NitroSnap.lua", desc = "Backup de arquivos do usuario e verificacao do sistema", cat = "ferramentas", ver = "1.1" },
  { name = "GuicheControl", file = "guiche.lua", desc = "Controla a fila de senhas", cat = "ferramentas", ver = "2.4" },
