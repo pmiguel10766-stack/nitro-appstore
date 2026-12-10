@@ -1,29 +1,29 @@
 -- name: Drive Cliente
 -- desc: Baixa e envia arquivos para o Drive Nitro
--- ver: 2.0
+-- ver: 2.2
 -- Limites: Rede local (sem fio ou cabo). Requer servidor Drive Nitro ativo.
 -- Aceita respostas apenas do servidor configurado. Senha em texto puro.
 
 local IDLE_LIMIT = 30   -- 3.0 s sem resposta (0.1 s por volta)
 local PORTA = 5010
 
--- Paleta Google Drive (Material 3 Light)
+-- Paleta Preto & Vermelho
 local PAL = {
-  bg      = 0xF8FAFD,
-  surface = 0xFFFFFF,
-  header  = 0xFFFFFF,
-  border  = 0xDCE1E8,
-  chipBg  = 0xEDF2FA,
-  selBg   = 0xC2E7FF,
-  selFg   = 0x001D35,
-  blue    = 0x1A73E8,
-  green   = 0x188038,
-  yellow  = 0xF9AB00,
-  red     = 0xD93025,
-  text    = 0x1F1F1F,
-  dim     = 0x5F6368,
-  rowAlt  = 0xF4F7FC,
-  logBg   = 0xF1F3F4,
+  bg      = 0x070709,
+  surface = 0x121216,
+  header  = 0x1C080C,
+  border  = 0x7F1D1D,
+  chipBg  = 0x2A1015,
+  selBg   = 0xDC2626,
+  selFg   = 0xFFFFFF,
+  accent  = 0xFF3B3B,
+  green   = 0x22C55E,
+  yellow  = 0xFACC15,
+  red     = 0xFF5555,
+  text    = 0xF4F4F5,
+  dim     = 0xA1A1AA,
+  rowAlt  = 0x18181E,
+  logBg   = 0x0D0D11,
   white   = 0xFFFFFF,
 }
 
@@ -78,7 +78,7 @@ end
 local function fileBadge(name)
   local ext = tostring(name or ""):match("%.([%w]+)$")
   ext = ext and ext:lower() or ""
-  if ext == "lua" then return "◈", PAL.blue, "Lua"
+  if ext == "lua" then return "◈", PAL.accent, "Lua"
   elseif ext == "txt" or ext == "md" or ext == "log" then return "≡", PAL.green, "Texto"
   elseif ext == "cfg" or ext == "json" then return "⚙", PAL.yellow, "Config"
   end
@@ -138,7 +138,7 @@ local function addBtn(btns, nitro, x, y, w, label, fg, bg, action)
 end
 
 return {
-  title = "Google Drive",
+  title = "Drive Cliente",
   w = 78,
   h = 24,
 
@@ -281,7 +281,7 @@ return {
       self.files = tempList
       self.selected = 1
       self.scroll = 0
-      self:_log("Meu Drive: " .. tostring(#self.files) .. " arquivo(s)")
+      self:_log("Drive: " .. tostring(#self.files) .. " arquivo(s)")
     else
       self:_log("Listar: " .. errMsg)
     end
@@ -438,25 +438,23 @@ return {
 
     nitro.rect(ox, oy, w, h, PAL.bg)
 
-    -- Cabecalho Google Drive (linha 1)
+    -- Cabecalho Preto & Vermelho (linha 1)
     nitro.rect(ox, oy, w, 1, PAL.header)
-    nitro.put(ox + 1, oy, "▲", PAL.green, PAL.header, 1)
-    nitro.put(ox + 2, oy, "▼", PAL.yellow, PAL.header, 1)
-    nitro.put(ox + 3, oy, "▲", PAL.blue, PAL.header, 1)
-    nitro.put(ox + 5, oy, "Google Drive", PAL.text, PAL.header, 14)
+    nitro.put(ox + 1, oy, "◆", PAL.accent, PAL.header, 1)
+    nitro.put(ox + 3, oy, "DRIVE CLIENTE", PAL.text, PAL.header, 16)
 
     local netOk = self.netApi and self.netApi.portOpen
     local netBadge = netOk and ("● Online:" .. PORTA) or "○ Offline"
     local netCor = netOk and PAL.green or PAL.red
     if self.busy then
       netBadge = "◌ " .. self.busyLabel
-      netCor = PAL.blue
+      netCor = PAL.yellow
     end
 
     local bxRight = ox + w - 1
     local sendTxt = "+ Enviar"
     local sendW = #sendTxt + 2
-    addBtn(self._btns, nitro, bxRight - sendW, oy, sendW, sendTxt, PAL.white, PAL.blue, "put")
+    addBtn(self._btns, nitro, bxRight - sendW, oy, sendW, sendTxt, PAL.white, PAL.selBg, "put")
 
     local listTxt = "↻ Atualizar"
     local listW = #listTxt + 2
@@ -475,24 +473,24 @@ return {
     local c1 = "Servidor: " .. srvDisp
     addBtn(self._btns, nitro, cx, oy + 1, #c1 + 2, c1,
       self.promptMode == "srv" and PAL.white or PAL.text,
-      self.promptMode == "srv" and PAL.blue or PAL.chipBg, "srv")
+      self.promptMode == "srv" and PAL.selBg or PAL.chipBg, "srv")
     cx = cx + #c1 + 3
 
     local c2 = "PC: " .. self.pcName
     addBtn(self._btns, nitro, cx, oy + 1, #c2 + 2, c2,
       self.promptMode == "pc" and PAL.white or PAL.text,
-      self.promptMode == "pc" and PAL.blue or PAL.chipBg, "pc")
+      self.promptMode == "pc" and PAL.selBg or PAL.chipBg, "pc")
     cx = cx + #c2 + 3
 
     local c3 = "Senha: " .. passDisp
     addBtn(self._btns, nitro, cx, oy + 1, #c3 + 2, c3,
       self.promptMode == "pass" and PAL.white or PAL.text,
-      self.promptMode == "pass" and PAL.blue or PAL.chipBg, "pass")
+      self.promptMode == "pass" and PAL.selBg or PAL.chipBg, "pass")
     cx = cx + #c3 + 3
 
     local dlTxt = "↓ Baixar"
     if cx + #dlTxt + 2 <= ox + w - 1 then
-      addBtn(self._btns, nitro, ox + w - #dlTxt - 3, oy + 1, #dlTxt + 2, dlTxt, PAL.blue, PAL.selBg, "get")
+      addBtn(self._btns, nitro, ox + w - #dlTxt - 3, oy + 1, #dlTxt + 2, dlTxt, PAL.white, PAL.border, "get")
     end
 
     -- Area principal (2 colunas)
@@ -503,10 +501,10 @@ return {
     local listX = ox + 1
     local sideX = listX + listW2 + 1
 
-    -- Painel esquerdo: Meu Drive
+    -- Painel esquerdo: Arquivos
     nitro.rect(listX, mainY, listW2, mainH, PAL.surface)
     nitro.rect(listX, mainY, listW2, 1, PAL.border)
-    nitro.put(listX + 1, mainY, "Meu Drive (" .. tostring(#self.files) .. ")", PAL.text, PAL.border, 20)
+    nitro.put(listX + 1, mainY, "Drive Cliente (" .. tostring(#self.files) .. ")", PAL.white, PAL.border, 22)
     if listW2 >= 36 then
       nitro.put(listX + listW2 - 16, mainY, "Tamanho   Tipo", PAL.dim, PAL.border, 15)
     end
@@ -514,7 +512,7 @@ return {
     local visRows = mainH - 1
     if #self.files == 0 then
       nitro.put(listX + 2, mainY + 2, "Nenhum arquivo listado.", PAL.dim, PAL.surface, listW2 - 4)
-      nitro.put(listX + 2, mainY + 3, "Defina o Servidor e clique em Atualizar.", PAL.blue, PAL.surface, listW2 - 4)
+      nitro.put(listX + 2, mainY + 3, "Defina o Servidor e clique em Atualizar.", PAL.accent, PAL.surface, listW2 - 4)
     else
       if self.selected < 1 then self.selected = 1 end
       if self.selected > #self.files then self.selected = #self.files end
@@ -535,13 +533,13 @@ return {
 
         if f then
           local ico, icoCor, tipo = fileBadge(f.name)
-          nitro.put(listX + 1, ry, ico, isSel and PAL.blue or icoCor, rBg, 1)
+          nitro.put(listX + 1, ry, ico, isSel and PAL.white or icoCor, rBg, 1)
           local nameMax = math.max(10, listW2 - 20)
           nitro.put(listX + 3, ry, tostring(f.name), rFg, rBg, nameMax)
           if listW2 >= 36 then
             local sz = formatBytes(f.size)
-            nitro.put(listX + listW2 - 16, ry, sz, isSel and PAL.selFg or PAL.dim, rBg, 8)
-            nitro.put(listX + listW2 - 6, ry, tipo, isSel and PAL.selFg or PAL.dim, rBg, 5)
+            nitro.put(listX + listW2 - 16, ry, sz, isSel and PAL.white or PAL.dim, rBg, 8)
+            nitro.put(listX + listW2 - 6, ry, tipo, isSel and PAL.white or PAL.dim, rBg, 5)
           end
           self._rows[#self._rows + 1] = { x = listX, y = ry, w = listW2, idx = idx }
         end
@@ -552,12 +550,12 @@ return {
     local detH = math.min(5, math.floor(mainH * 0.42))
     nitro.rect(sideX, mainY, sideW, detH, PAL.surface)
     nitro.rect(sideX, mainY, sideW, 1, PAL.border)
-    nitro.put(sideX + 1, mainY, "Detalhes", PAL.text, PAL.border, sideW - 2)
+    nitro.put(sideX + 1, mainY, "Detalhes", PAL.white, PAL.border, sideW - 2)
 
     local sel = self.files[self.selected]
     if sel then
       local _, _, tipo = fileBadge(sel.name)
-      nitro.put(sideX + 1, mainY + 1, tostring(sel.name), PAL.blue, PAL.surface, sideW - 2)
+      nitro.put(sideX + 1, mainY + 1, tostring(sel.name), PAL.accent, PAL.surface, sideW - 2)
       if detH >= 3 then
         nitro.put(sideX + 1, mainY + 2, tipo .. " • " .. formatBytes(sel.size), PAL.dim, PAL.surface, sideW - 2)
       end
@@ -572,7 +570,7 @@ return {
     local actH = math.max(3, mainH - detH - 1)
     nitro.rect(sideX, actY, sideW, actH, PAL.logBg)
     nitro.rect(sideX, actY, sideW, 1, PAL.border)
-    nitro.put(sideX + 1, actY, "Atividade", PAL.text, PAL.border, sideW - 2)
+    nitro.put(sideX + 1, actY, "Atividade", PAL.white, PAL.border, sideW - 2)
     local logRows = actH - 1
     local startLog = math.max(1, #self.logs - logRows + 1)
     for i = 0, logRows - 1 do
@@ -597,10 +595,10 @@ return {
       end
       nitro.rect(ox + 1, footY, w - 2, 1, PAL.selBg)
       nitro.put(ox + 2, footY, label, PAL.selFg, PAL.selBg, w - 4)
-      nitro.put(ox + 2, footY + 1, self.promptBuf .. "_", PAL.blue, PAL.surface, w - 4)
+      nitro.put(ox + 2, footY + 1, self.promptBuf .. "_", PAL.accent, PAL.surface, w - 4)
     else
       nitro.put(ox + 2, footY, "Setas: navegar | Enter: baixar | F5: atualizar | Esc: sair", PAL.dim, PAL.surface, w - 4)
-      nitro.put(ox + 2, footY + 1, "Pasta local: /Download/   |   Servidor: " .. (self.srvAddr ~= "" and self.srvAddr or "(nao definido)"), PAL.blue, PAL.surface, w - 4)
+      nitro.put(ox + 2, footY + 1, "Pasta local: /Download/   |   Servidor: " .. (self.srvAddr ~= "" and self.srvAddr or "(nao definido)"), PAL.accent, PAL.surface, w - 4)
     end
   end,
 
