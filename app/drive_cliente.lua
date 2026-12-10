@@ -1,6 +1,6 @@
 -- name: Drive Cliente
 -- desc: Baixa e envia arquivos para o Drive Nitro
--- ver: 2.2
+-- ver: 2.3
 -- Limites: Rede local (sem fio ou cabo). Requer servidor Drive Nitro ativo.
 -- Aceita respostas apenas do servidor configurado. Senha em texto puro.
 
@@ -78,11 +78,11 @@ end
 local function fileBadge(name)
   local ext = tostring(name or ""):match("%.([%w]+)$")
   ext = ext and ext:lower() or ""
-  if ext == "lua" then return "◈", PAL.accent, "Lua"
-  elseif ext == "txt" or ext == "md" or ext == "log" then return "≡", PAL.green, "Texto"
-  elseif ext == "cfg" or ext == "json" then return "⚙", PAL.yellow, "Config"
+  if ext == "lua" then return "*", PAL.accent, "Lua"
+  elseif ext == "txt" or ext == "md" or ext == "log" then return "=", PAL.green, "Texto"
+  elseif ext == "cfg" or ext == "json" then return "#", PAL.yellow, "Config"
   end
-  return "▫", PAL.dim, (ext ~= "" and ext:upper() or "Arq")
+  return "-", PAL.dim, (ext ~= "" and ext:upper() or "Arq")
 end
 
 local function makeNet(nitro)
@@ -440,14 +440,14 @@ return {
 
     -- Cabecalho Preto & Vermelho (linha 1)
     nitro.rect(ox, oy, w, 1, PAL.header)
-    nitro.put(ox + 1, oy, "◆", PAL.accent, PAL.header, 1)
+    nitro.put(ox + 1, oy, ">", PAL.accent, PAL.header, 1)
     nitro.put(ox + 3, oy, "DRIVE CLIENTE", PAL.text, PAL.header, 16)
 
     local netOk = self.netApi and self.netApi.portOpen
-    local netBadge = netOk and ("● Online:" .. PORTA) or "○ Offline"
+    local netBadge = netOk and ("ON:" .. PORTA) or "OFFLINE"
     local netCor = netOk and PAL.green or PAL.red
     if self.busy then
-      netBadge = "◌ " .. self.busyLabel
+      netBadge = self.busyLabel
       netCor = PAL.yellow
     end
 
@@ -456,12 +456,12 @@ return {
     local sendW = #sendTxt + 2
     addBtn(self._btns, nitro, bxRight - sendW, oy, sendW, sendTxt, PAL.white, PAL.selBg, "put")
 
-    local listTxt = "↻ Atualizar"
+    local listTxt = "Atualizar"
     local listW = #listTxt + 2
     addBtn(self._btns, nitro, bxRight - sendW - listW - 1, oy, listW, listTxt, PAL.text, PAL.chipBg, "list")
 
     local badgeX = bxRight - sendW - listW - #netBadge - 3
-    if badgeX > ox + 20 then
+    if badgeX > ox + 19 then
       nitro.put(badgeX, oy, netBadge, netCor, PAL.header, #netBadge)
     end
 
@@ -488,9 +488,10 @@ return {
       self.promptMode == "pass" and PAL.selBg or PAL.chipBg, "pass")
     cx = cx + #c3 + 3
 
-    local dlTxt = "↓ Baixar"
-    if cx + #dlTxt + 2 <= ox + w - 1 then
-      addBtn(self._btns, nitro, ox + w - #dlTxt - 3, oy + 1, #dlTxt + 2, dlTxt, PAL.white, PAL.border, "get")
+    local dlTxt = "Baixar"
+    local dlW = #dlTxt + 2
+    if cx + dlW <= ox + w - 1 then
+      addBtn(self._btns, nitro, ox + w - dlW - 1, oy + 1, dlW, dlTxt, PAL.white, PAL.border, "get")
     end
 
     -- Area principal (2 colunas)
@@ -557,7 +558,7 @@ return {
       local _, _, tipo = fileBadge(sel.name)
       nitro.put(sideX + 1, mainY + 1, tostring(sel.name), PAL.accent, PAL.surface, sideW - 2)
       if detH >= 3 then
-        nitro.put(sideX + 1, mainY + 2, tipo .. " • " .. formatBytes(sel.size), PAL.dim, PAL.surface, sideW - 2)
+        nitro.put(sideX + 1, mainY + 2, tipo .. " - " .. formatBytes(sel.size), PAL.dim, PAL.surface, sideW - 2)
       end
       if detH >= 4 then
         nitro.put(sideX + 1, mainY + 3, "Destino: /Download/", PAL.dim, PAL.surface, sideW - 2)
