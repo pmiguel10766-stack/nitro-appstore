@@ -1,6 +1,6 @@
 -- name: Nitro IA
 -- desc: Assistente de IA estilo chat (usa a IA local do Nitro OS)
--- ver: 3.1
+-- ver: 4.0
 -- LIMITES:
 -- - Usa nitro.ia(prompt). Prompt ate 1000 caracteres.
 -- - Resposta ate 8 KB. Espera maxima 15 s. Um pedido por vez.
@@ -11,9 +11,14 @@ local MAX_HIST = 40
 local MAX_CONVS = 15
 local ARQ_SAVE = "nitro_ia_historico.txt"
 
+local SUGESTOES = {
+  "Explique como funciona o OpenComputers",
+  "Me de ideias de projetos em Lua",
+  "Resuma a historia do Piaui",
+}
+
 local sessaoLocal = nil
 
--- Cria uma nova estrutura de conversa
 local function criarConversa(nome)
   return {
     nome = nome or "Nova conversa",
@@ -22,7 +27,6 @@ local function criarConversa(nome)
   }
 end
 
--- Retorna ou cria o armazenamento em memoria da sessao (seguro sem _G)
 local function getSessao()
   local store = sessaoLocal
   if type(_G) == "table" then
@@ -46,7 +50,6 @@ local function getSessao()
   return store
 end
 
--- Retorna a conversa atualmente selecionada
 local function getConversaAtiva(self)
   local s = self.sessao or getSessao()
   if s.ativaIdx < 1 or s.ativaIdx > #s.conversas then
@@ -55,7 +58,6 @@ local function getConversaAtiva(self)
   return s.conversas[s.ativaIdx]
 end
 
--- Inicializa o estado da janela em self na primeira execucao
 local function initEstado(self, nitro)
   local sessao = getSessao()
   self.sessao = sessao
@@ -68,7 +70,6 @@ local function initEstado(self, nitro)
   end
 end
 
--- Gera um nome curto para a conversa a partir da primeira pergunta
 local function gerarNome(texto)
   local limpo = string.gsub(tostring(texto or ""), "[%c]+", " ")
   limpo = string.match(limpo, "^%s*(.-)%s*$") or ""
@@ -81,7 +82,6 @@ local function gerarNome(texto)
   return limpo
 end
 
--- Adiciona uma mensagem ao historico da conversa ativa
 local function addHistorico(self, autor, texto)
   local conv = getConversaAtiva(self)
   table.insert(conv.historico, {
@@ -93,7 +93,6 @@ local function addHistorico(self, autor, texto)
   end
 end
 
--- Cria e seleciona uma nova conversa no topo da lista
 local function novaConversa(self, nitro)
   local s = self.sessao
   local atual = getConversaAtiva(self)
@@ -113,7 +112,22 @@ local function novaConversa(self, nitro)
   self.msgCor = nitro.colors.ok
 end
 
--- Divide o texto em linhas de no maximo largura caracteres nos espacos
+local function apagarAtiva(self, nitro)
+  local s = self.sessao
+  if #s.conversas > 1 then
+    table.remove(s.conversas, s.ativaIdx)
+    if s.ativaIdx > #s.conversas then
+      s.ativaIdx = #s.conversas
+    end
+    self.msg = "Conversa apagada."
+  else
+    s.conversas[1] = criarConversa()
+    self.msg = "Conversa reiniciada."
+  end
+  self.rolagem = 0
+  self.msgCor = nitro.colors.ok
+end
+
 local function quebrar(texto, largura)
   if not largura or largura < 10 then
     largura = 10
@@ -167,7 +181,6 @@ local function quebrar(texto, largura)
   return linhas
 end
 
--- Monta o prompt com contexto recente da conversa respeitando 1000 caracteres
 local function montarPrompt(self, novaPergunta)
   local conv = getConversaAtiva(self)
   local atual = "Usuario: " .. novaPergunta .. "\nAssistente:"
@@ -196,7 +209,6 @@ local function montarPrompt(self, novaPergunta)
   return table.concat(partes)
 end
 
--- Salva todas as conversas em arquivo caso o sistema permita acesso a disco
 local function salvarDisco(self)
   local ok, err = pcall(function()
     if not io or not io.open then
@@ -219,7 +231,6 @@ local function salvarDisco(self)
   return ok, err
 end
 
--- Carrega as conversas do arquivo caso exista e o sistema permita
 local function carregarDisco(self)
   local ok, err = pcall(function()
     if not io or not io.open then
@@ -256,7 +267,6 @@ local function carregarDisco(self)
   return ok, err
 end
 
--- Trunca texto para caber na largura informada
 local function truncar(texto, maxLen)
   if #texto <= maxLen then
     return texto
@@ -267,58 +277,98 @@ local function truncar(texto, maxLen)
   return string.sub(texto, 1, maxLen - 2) .. ".."
 end
 
--- Desenha a interface estilo Gemini/ChatGPT com barra lateral de historico
+-- Converte a resposta da IA em linhas ja formatadas (markdown simples)
+local function formatarIA(texto, largura, c)
+  local saida = {}
+  local emCodigo = false
+  local s = string.gsub(tostring(texto or ""), "\r\n", "\n")
+  s = string.gsub(s, "\r", "\n")
+  s = s .. "\n"
+
+  for linha in string.gmatch(s, "([^\n]*)\n") do
+    if string.match(linha, "^%s*```") then
+      emCodigo = not emCodigo
+    elseif emCodigo then
+      for _, q in ipairs(quebrar("  " .. linha, largura)) do
+        table.insert(saida, { texto = q, cor = c.ok, bg = c.panel, gutter = true })
+      end
+    else
+      local cor = c.text
+      local t = linha
+      local titulo = string.match(t, "^%s*#+%s*(.-)%s*$")
+      if titulo and string.match(t, "^%s*#") then
+        t = titulo
+        cor = c.accent
+      else
+        local ind, resto = string.match(t, "^(%s*)[%-%*]%s+(.*)$")
+        if ind then
+          t = ind .. "- " .. resto
+        end
+      end
+      t = string.gsub(t, "%*%*", "")
+      t = string.gsub(t, "`", "")
+      for _, q in ipairs(quebrar(t, largura)) do
+        table.insert(saida, { texto = q, cor = cor, bg = c.bg, gutter = true })
+      end
+    end
+  end
+
+  while #saida > 1 and saida[#saida].texto == "" do
+    table.remove(saida)
+  end
+  return saida
+end
+
+-- Linha (relativa) onde comecam as sugestoes na tela inicial
+local function linhaSugestao(h, i)
+  local altHist = (h - 3) - 3 + 1
+  return 3 + math.max(1, math.floor(altHist / 2) - 4) + 7 + i
+end
+
 local function desenhar(self, nitro)
   local ox, oy = self.x or 0, self.y or 0
-  local w, h = self.w or 74, self.h or 22
+  local w, h = self.w or 78, self.h or 24
   local c = nitro.colors
   local s = self.sessao
   local conv = getConversaAtiva(self)
 
-  local barraW = (s.mostrarBarra and w >= 50) and 20 or 0
+  local barraW = (s.mostrarBarra and w >= 50) and 22 or 0
   local chatX = ox + 1 + barraW
   local chatW = w - barraW
 
-  -- Fundo principal
   nitro.rect(ox + 1, oy + 1, w, h, c.bg)
 
-  -- Linha 1: cabecalho moderno
+  -- Cabecalho
   nitro.rect(ox + 1, oy + 1, w, 1, c.panel)
   local btnBarra = s.mostrarBarra and "[<]" or "[>]"
   nitro.put(ox + 2, oy + 1, btnBarra, c.dim, c.panel, 3)
   nitro.put(ox + 6, oy + 1, "* NITRO IA", c.accent, c.panel, 10)
 
-  local badge = "ONLINE"
+  local badge = " ONLINE "
   local badgeCor = c.ok
   if self.ocupado then
-    badge = "PENSANDO..."
+    badge = " PENSANDO... "
     badgeCor = c.warn
   elseif self.rolagem > 0 then
-    badge = "ROLAGEM +" .. tostring(self.rolagem)
+    badge = " ROLAGEM +" .. tostring(self.rolagem) .. " "
     badgeCor = c.dim
   end
   nitro.put(ox + w - #badge, oy + 1, badge, badgeCor, c.panel, #badge)
 
-  -- Nome da conversa ativa no cabecalho
   local espacoTitulo = w - 18 - #badge - 2
   if espacoTitulo >= 8 then
-    local tituloCab = "| " .. truncar(conv.nome, espacoTitulo - 2)
-    nitro.put(ox + 17, oy + 1, tituloCab, c.text, c.panel, espacoTitulo)
+    nitro.put(ox + 17, oy + 1, "| " .. truncar(conv.nome, espacoTitulo - 2), c.text, c.panel, espacoTitulo)
   end
 
-  -- Barra lateral (Historico de conversas)
+  -- Barra lateral
   if barraW > 0 then
-    local altBarra = h - 3
-    nitro.rect(ox + 1, oy + 2, barraW - 1, altBarra, c.panel)
+    nitro.rect(ox + 1, oy + 2, barraW - 1, h - 3, c.panel)
 
-    -- Botao + Nova conversa (linha 2)
     nitro.rect(ox + 2, oy + 2, barraW - 3, 1, c.barbg)
     nitro.put(ox + 2, oy + 2, " + Nova conversa", c.accent, c.barbg, barraW - 3)
 
-    -- Subtitulo (linha 3)
-    nitro.put(ox + 2, oy + 3, "CONVERSAS", c.dim, c.panel, barraW - 3)
+    nitro.put(ox + 2, oy + 3, "-- RECENTES --", c.dim, c.panel, barraW - 3)
 
-    -- Lista de conversas (linhas 4 ate h-3)
     local maxItens = (h - 3) - 4 + 1
     for i = 1, math.min(#s.conversas, maxItens) do
       local item = s.conversas[i]
@@ -326,36 +376,42 @@ local function desenhar(self, nitro)
       local ativa = (i == s.ativaIdx)
       local bgItem = ativa and c.barbg or c.panel
       local fgItem = ativa and c.text or c.dim
-      local prefixo = ativa and "> " or "  "
       if ativa then
-        nitro.rect(ox + 1, py, barraW - 1, 1, bgItem)
+        nitro.rect(ox + 2, py, barraW - 3, 1, bgItem)
+        nitro.put(ox + 2, py, "> " .. truncar(item.nome, barraW - 9), fgItem, bgItem, barraW - 6)
+        nitro.put(ox + barraW - 3, py, "[x]", c.err, bgItem, 3)
+      else
+        nitro.put(ox + 2, py, "  " .. truncar(item.nome, barraW - 7), fgItem, bgItem, barraW - 3)
       end
-      local rotulo = truncar(prefixo .. item.nome, barraW - 3)
-      nitro.put(ox + 2, py, rotulo, fgItem, bgItem, barraW - 3)
     end
 
-    -- Divisor vertical
     for y = 2, h - 2 do
       nitro.put(ox + barraW, oy + y, "|", c.dim, c.bg, 1)
     end
   end
 
-  -- Area do chat (linhas 3 ate h-3)
+  -- Area do chat
   local largHist = chatW - 3
   local altHist = (h - 3) - 3 + 1
 
   if #conv.historico == 0 then
-    -- Tela inicial estilo Gemini/ChatGPT quando a conversa esta vazia
-    local cy = oy + 3 + math.max(1, math.floor(altHist / 2) - 2)
-    nitro.put(chatX + 2, cy, "* Ola! Como posso ajudar hoje?", c.accent, c.bg, largHist)
-    nitro.put(chatX + 2, cy + 2, "Digite uma pergunta abaixo e pressione Enter.", c.text, c.bg, largHist)
-    nitro.put(chatX + 2, cy + 3, "Comandos: /renomear <nome> | /apagar | /ajuda", c.dim, c.bg, largHist)
+    local cy = oy + 3 + math.max(1, math.floor(altHist / 2) - 4)
+    nitro.put(chatX + 2, cy,     "+-----------------+", c.accent, c.bg, largHist)
+    nitro.put(chatX + 2, cy + 1, "|   * NITRO  IA   |", c.accent, c.bg, largHist)
+    nitro.put(chatX + 2, cy + 2, "+-----------------+", c.accent, c.bg, largHist)
+    nitro.put(chatX + 2, cy + 4, "Ola! Como posso ajudar hoje?", c.text, c.bg, largHist)
+    nitro.put(chatX + 2, cy + 6, "Experimente perguntar:", c.dim, c.bg, largHist)
+    for i, sug in ipairs(SUGESTOES) do
+      local py = oy + linhaSugestao(h, i - 1)
+      nitro.rect(chatX + 2, py, math.min(#sug + 4, largHist), 1, c.barbg)
+      nitro.put(chatX + 2, py, " > " .. truncar(sug, largHist - 6), c.text, c.barbg, math.min(#sug + 4, largHist))
+    end
   else
     local linhasRender = {}
 
     for idx, item in ipairs(conv.historico) do
       if item.autor == "voce" then
-        local quebradas = quebrar(item.texto, largHist - 4)
+        local quebradas = quebrar(item.texto, largHist - 5)
         for i, linha in ipairs(quebradas) do
           local prefixo = (i == 1) and "> " or "  "
           table.insert(linhasRender, {
@@ -367,29 +423,15 @@ local function desenhar(self, nitro)
         table.insert(linhasRender, { texto = "", cor = c.bg, bg = c.bg })
 
       elseif item.autor == "ia" then
-        table.insert(linhasRender, {
-          texto = "* Nitro IA",
-          cor = c.accent,
-          bg = c.bg
-        })
-        local quebradas = quebrar(item.texto, largHist - 2)
-        for _, linha in ipairs(quebradas) do
-          table.insert(linhasRender, {
-            texto = "  " .. linha,
-            cor = c.text,
-            bg = c.bg
-          })
+        table.insert(linhasRender, { texto = "* Nitro IA", cor = c.accent, bg = c.bg })
+        for _, l in ipairs(formatarIA(item.texto, largHist - 4, c)) do
+          table.insert(linhasRender, l)
         end
         table.insert(linhasRender, { texto = "", cor = c.bg, bg = c.bg })
 
       else
-        local quebradas = quebrar("[i] " .. item.texto, largHist)
-        for _, linha in ipairs(quebradas) do
-          table.insert(linhasRender, {
-            texto = linha,
-            cor = c.dim,
-            bg = c.bg
-          })
+        for _, linha in ipairs(quebrar("[i] " .. item.texto, largHist)) do
+          table.insert(linhasRender, { texto = linha, cor = c.dim, bg = c.bg })
         end
         if idx < #conv.historico then
           table.insert(linhasRender, { texto = "", cor = c.bg, bg = c.bg })
@@ -399,6 +441,12 @@ local function desenhar(self, nitro)
 
     if #linhasRender > 0 and linhasRender[#linhasRender].texto == "" then
       table.remove(linhasRender)
+    end
+
+    if self.ocupado then
+      table.insert(linhasRender, { texto = "", cor = c.bg, bg = c.bg })
+      table.insert(linhasRender, { texto = "* Nitro IA", cor = c.accent, bg = c.bg })
+      table.insert(linhasRender, { texto = "Pensando...", cor = c.warn, bg = c.bg, gutter = true })
     end
 
     local total = #linhasRender
@@ -414,34 +462,57 @@ local function desenhar(self, nitro)
     for i = inicio, fim do
       local linha = linhasRender[i]
       local py = oy + 3 + (i - inicio)
-      if linha.bg ~= c.bg then
-        nitro.rect(chatX + 1, py, chatW - 2, 1, linha.bg)
+      if linha.gutter then
+        if linha.bg ~= c.bg then
+          nitro.rect(chatX + 3, py, chatW - 5, 1, linha.bg)
+        end
+        nitro.put(chatX + 1, py, "|", c.accent, c.bg, 1)
+        nitro.put(chatX + 3, py, linha.texto, linha.cor, linha.bg, largHist - 2)
+      else
+        if linha.bg ~= c.bg then
+          nitro.rect(chatX + 1, py, chatW - 2, 1, linha.bg)
+        end
+        nitro.put(chatX + 1, py, linha.texto, linha.cor, linha.bg, largHist)
       end
-      nitro.put(chatX + 1, py, linha.texto, linha.cor, linha.bg, largHist)
+    end
+
+    -- Barra de rolagem
+    if total > altHist then
+      local thumbH = math.max(1, math.floor(altHist * altHist / total))
+      local frac = (maxRolagem - self.rolagem) / maxRolagem
+      local thumbTop = math.floor(frac * (altHist - thumbH))
+      for i = 0, altHist - 1 do
+        local isThumb = (i >= thumbTop and i < thumbTop + thumbH)
+        nitro.put(ox + w, oy + 3 + i, isThumb and "#" or "|", isThumb and c.accent or c.dim, c.bg, 1)
+      end
     end
   end
 
-  -- Linha h-2: caixa de entrada com contador de caracteres
-  nitro.rect(chatX + 1, oy + h - 2, chatW - 1, 1, c.barbg)
-  local contador = tostring(#self.entrada) .. "/" .. tostring(MAX_PROMPT)
-  local maxVis = math.max(8, chatW - #contador - 6)
-  local visEntrada = self.entrada
-  if #visEntrada > maxVis then
-    visEntrada = string.sub(visEntrada, #visEntrada - maxVis + 1)
-  end
-  nitro.put(chatX + 2, oy + h - 2, "> " .. visEntrada .. "_", c.text, c.barbg, maxVis + 3)
+  -- Linha separadora acima da entrada
+  nitro.put(chatX + 1, oy + h - 3, string.rep("-", math.max(1, chatW - 1)), c.dim, c.bg, chatW - 1)
 
+  -- Caixa de entrada
+  nitro.rect(chatX + 1, oy + h - 2, chatW - 1, 1, c.barbg)
+  local contador = tostring(#self.entrada) .. "/" .. tostring(MAX_PROMPT) .. " "
+  local maxVis = math.max(8, chatW - #contador - 6)
+  nitro.put(chatX + 2, oy + h - 2, ">", c.accent, c.barbg, 1)
+  if #self.entrada == 0 then
+    nitro.put(chatX + 4, oy + h - 2, "Pergunte alguma coisa...", c.dim, c.barbg, maxVis)
+  else
+    local visEntrada = self.entrada
+    if #visEntrada > maxVis then
+      visEntrada = string.sub(visEntrada, #visEntrada - maxVis + 1)
+    end
+    nitro.put(chatX + 4, oy + h - 2, visEntrada .. "_", c.text, c.barbg, maxVis + 1)
+  end
   local contCor = (#self.entrada > 900) and c.warn or c.dim
   nitro.put(ox + w - #contador, oy + h - 2, contador, contCor, c.barbg, #contador)
 
-  -- Linha h-1: barra de status
+  -- Status e atalhos
   nitro.put(ox + 2, oy + h - 1, self.msg or "", self.msgCor or c.dim, c.bg, w - 2)
-
-  -- Linha h: atalhos
   nitro.put(ox + 2, oy + h, "Enter envia | Tab barra | Setas rolam | /ajuda | Esc sai", c.dim, c.bg, w - 2)
 end
 
--- Trata comandos locais digitados no chat
 local function tratarComando(self, texto, nitro)
   local cmd, arg = string.match(texto, "^(%S+)%s*(.*)$")
   cmd = string.lower(cmd or "")
@@ -475,19 +546,7 @@ local function tratarComando(self, texto, nitro)
     return true
 
   elseif cmd == "/apagar" then
-    local s = self.sessao
-    if #s.conversas > 1 then
-      table.remove(s.conversas, s.ativaIdx)
-      if s.ativaIdx > #s.conversas then
-        s.ativaIdx = #s.conversas
-      end
-      self.msg = "Conversa apagada."
-    else
-      s.conversas[1] = criarConversa()
-      self.msg = "Conversa reiniciada."
-    end
-    self.rolagem = 0
-    self.msgCor = nitro.colors.ok
+    apagarAtiva(self, nitro)
     return true
 
   elseif cmd == "/barra" then
@@ -497,27 +556,25 @@ local function tratarComando(self, texto, nitro)
     return true
 
   elseif cmd == "/salvar" then
-    local ok, err = salvarDisco(self)
+    local ok = salvarDisco(self)
     if ok then
       self.msg = "Salvo em " .. ARQ_SAVE
       self.msgCor = nitro.colors.ok
     else
-      self.msg = "Disco indisponivel; salvo na sessao."
+      self.msg = "Disco indisponivel; mantido so na sessao."
       self.msgCor = nitro.colors.warn
-      addHistorico(self, "info", "Aviso ao salvar em disco: " .. tostring(err))
     end
     return true
 
   elseif cmd == "/carregar" then
-    local ok, err = carregarDisco(self)
+    local ok = carregarDisco(self)
     if ok then
       self.rolagem = 0
       self.msg = "Historico carregado."
       self.msgCor = nitro.colors.ok
     else
-      self.msg = "Nao foi possivel carregar."
+      self.msg = "Nao foi possivel carregar (sem disco ou arquivo)."
       self.msgCor = nitro.colors.err
-      addHistorico(self, "info", "Erro ao carregar: " .. tostring(err))
     end
     return true
 
@@ -532,7 +589,6 @@ local function tratarComando(self, texto, nitro)
   return false
 end
 
--- Envia o prompt com contexto da conversa para nitro.ia
 local function enviarPergunta(self, nitro)
   if self.ocupado then
     self.msg = "Aguarde a resposta anterior."
@@ -585,8 +641,8 @@ end
 
 return {
   title = "Nitro IA",
-  w = 74,
-  h = 22,
+  w = 78,
+  h = 24,
 
   body = function(self, nitro)
     initEstado(self, nitro)
@@ -638,20 +694,18 @@ return {
     end
 
     local ox, oy = self.x or 0, self.y or 0
-    local w, h = self.w or 74, self.h or 22
+    local w, h = self.w or 78, self.h or 24
     local rx, ry = x - ox, y - oy
     if rx < 1 or ry < 1 then
       rx, ry = x, y
     end
 
-    -- Clique no botao [<] / [>] no cabecalho
     if ry == 1 and rx >= 2 and rx <= 5 then
       self.sessao.mostrarBarra = not self.sessao.mostrarBarra
       return true
     end
 
-    -- Cliques na barra lateral
-    local barraW = (self.sessao.mostrarBarra and w >= 50) and 20 or 0
+    local barraW = (self.sessao.mostrarBarra and w >= 50) and 22 or 0
     if barraW > 0 and rx >= 1 and rx < barraW then
       if ry == 2 then
         novaConversa(self, nitro)
@@ -659,12 +713,29 @@ return {
       elseif ry >= 4 and ry <= h - 3 then
         local idx = ry - 3
         if idx >= 1 and idx <= #self.sessao.conversas then
-          self.sessao.ativaIdx = idx
-          self.rolagem = 0
-          self.msg = "Conversa: " .. self.sessao.conversas[idx].nome
-          self.msgCor = nitro.colors.dim
+          if idx == self.sessao.ativaIdx and rx >= barraW - 4 then
+            apagarAtiva(self, nitro)
+          else
+            self.sessao.ativaIdx = idx
+            self.rolagem = 0
+            self.msg = "Conversa: " .. self.sessao.conversas[idx].nome
+            self.msgCor = nitro.colors.dim
+          end
         end
         return true
+      end
+      return true
+    end
+
+    -- Sugestoes da tela inicial
+    local conv = getConversaAtiva(self)
+    if #conv.historico == 0 then
+      for i, sug in ipairs(SUGESTOES) do
+        if ry == linhaSugestao(h, i - 1) and rx > barraW then
+          self.entrada = sug
+          enviarPergunta(self, nitro)
+          return true
+        end
       end
     end
 
