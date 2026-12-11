@@ -9,7 +9,8 @@
 local MAX_PROMPT = 1000
 local MAX_HIST = 40
 local MAX_CONVS = 15
-local ARQ_SAVE = "nitro_ia_historico.txt"
+local APP_CFG = "nitro_ia"
+local LIMITE_CFG = 15000
 
 local SUGESTOES = {
   "Explique como funciona o OpenComputers",
@@ -209,62 +210,76 @@ local function montarPrompt(self, novaPergunta)
   return table.concat(partes)
 end
 
-local function salvarDisco(self)
+-- Monta uma tabela simples das conversas, cortando as mais antigas para caber no limite
+local function montarTabelaCfg(self)
+  local lista = {}
+  local tamanho = 0
+  for _, conv in ipairs(self.sessao.conversas) do
+    local itens = {}
+    local t = #tostring(conv.nome or "") + 16
+    for _, item in ipairs(conv.historico) do
+      table.insert(itens, { autor = item.autor, texto = item.texto })
+      t = t + #tostring(item.texto) + 16
+    end
+    table.insert(lista, { nome = conv.nome, historico = itens, tam = t })
+    tamanho = tamanho + t
+  end
+
+  -- Conversas ficam em ordem do mais novo para o mais antigo: corta do fim
+  while tamanho > LIMITE_CFG and #lista > 1 do
+    tamanho = tamanho - table.remove(lista).tam
+  end
+
+  -- Se a conversa atual sozinha passar do limite, corta as mensagens mais antigas
+  local unica = lista[1]
+  while tamanho > LIMITE_CFG and unica and #unica.historico > 1 do
+    tamanho = tamanho - (#tostring(unica.historico[1].texto) + 16)
+    table.remove(unica.historico, 1)
+  end
+
+  local saida = { conversas = {} }
+  for _, c in ipairs(lista) do
+    table.insert(saida.conversas, { nome = c.nome, historico = c.historico })
+  end
+  return saida
+end
+
+local function salvarDisco(self, nitro)
   local ok, err = pcall(function()
-    if not io or not io.open then
-      error("sem suporte a disco")
+    if not nitro or not nitro.cfg or not nitro.cfg.save then
+      error("sem suporte a gravacao")
     end
-    local f, ferr = io.open(ARQ_SAVE, "w")
-    if not f then
-      error(ferr or "nao foi possivel abrir arquivo")
-    end
-    for _, conv in ipairs(self.sessao.conversas) do
-      local nomeLimpo = string.gsub(conv.nome or "Conversa", "[\r\n|]+", " ")
-      f:write("CONV|" .. nomeLimpo .. "\n")
-      for _, item in ipairs(conv.historico) do
-        local textoLimpo = string.gsub(item.texto, "[\r\n]+", " ")
-        f:write(item.autor .. "|" .. textoLimpo .. "\n")
-      end
-    end
-    f:close()
+    nitro.cfg.save(APP_CFG, montarTabelaCfg(self))
   end)
   return ok, err
 end
 
-local function carregarDisco(self)
-  local ok, err = pcall(function()
-    if not io or not io.open then
-      error("sem suporte a disco")
+local function carregarDisco(self, nitro)
+  local ok, dados = pcall(function()
+    if not nitro or not nitro.cfg or not nitro.cfg.load then
+      error("sem suporte a gravacao")
     end
-    local f, ferr = io.open(ARQ_SAVE, "r")
-    if not f then
-      error(ferr or "arquivo nao encontrado")
-    end
-    local novas = {}
-    local atual = nil
-    for linha in f:lines() do
-      local tipo, resto = string.match(linha, "^([^|]+)|(.*)$")
-      if tipo == "CONV" then
-        atual = criarConversa(resto)
-        atual.autoNome = false
-        table.insert(novas, atual)
-      elseif tipo and resto then
-        if not atual then
-          atual = criarConversa("Importada")
-          atual.autoNome = false
-          table.insert(novas, atual)
-        end
-        table.insert(atual.historico, { autor = tipo, texto = resto })
-      end
-    end
-    f:close()
-    if #novas == 0 then
-      error("historico vazio")
-    end
-    self.sessao.conversas = novas
-    self.sessao.ativaIdx = 1
+    return nitro.cfg.load(APP_CFG)
   end)
-  return ok, err
+  if not ok then
+    return false, dados
+  end
+  if type(dados) ~= "table" or type(dados.conversas) ~= "table" or #dados.conversas == 0 then
+    return false, "nada salvo ainda"
+  end
+
+  local novas = {}
+  for _, c in ipairs(dados.conversas) do
+    local conv = criarConversa(c.nome or "Conversa")
+    conv.autoNome = false
+    for _, item in ipairs(c.historico or {}) do
+      table.insert(conv.historico, { autor = item.autor, texto = tostring(item.texto or "") })
+    end
+    table.insert(novas, conv)
+  end
+  self.sessao.conversas = novas
+  self.sessao.ativaIdx = 1
+  return true
 end
 
 local function truncar(texto, maxLen)
@@ -556,25 +571,25 @@ local function tratarComando(self, texto, nitro)
     return true
 
   elseif cmd == "/salvar" then
-    local ok = salvarDisco(self)
+    local ok, err = salvarDisco(self, nitro)
     if ok then
-      self.msg = "Salvo em " .. ARQ_SAVE
+      self.msg = "Historico salvo (max. 16 KB)."
       self.msgCor = nitro.colors.ok
     else
-      self.msg = "Disco indisponivel; mantido so na sessao."
-      self.msgCor = nitro.colors.warn
+      self.msg = "Nao foi possivel salvar: " .. tostring(err)
+      self.msgCor = nitro.colors.dim
     end
     return true
 
   elseif cmd == "/carregar" then
-    local ok = carregarDisco(self)
+    local ok, err = carregarDisco(self, nitro)
     if ok then
       self.rolagem = 0
       self.msg = "Historico carregado."
       self.msgCor = nitro.colors.ok
     else
-      self.msg = "Nao foi possivel carregar (sem disco ou arquivo)."
-      self.msgCor = nitro.colors.err
+      self.msg = "Nao foi possivel carregar: " .. tostring(err)
+      self.msgCor = nitro.colors.dim
     end
     return true
 
