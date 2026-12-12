@@ -1,6 +1,6 @@
 -- name: Nitro IA
 -- desc: Assistente de IA com Modo Chat e Modo Cowork (API nitro.fs)
--- ver: 5.0
+-- ver: 5.1
 -- LIMITES:
 -- - Usa nitro.ia(prompt). Prompt ate 1000 caracteres.
 -- - Resposta ate 8 KB. Espera maxima 15 s. Um pedido por vez.
@@ -109,6 +109,76 @@ local function addHistorico(self, autor, texto)
   })
   while #conv.historico > MAX_HIST do
     table.remove(conv.historico, 1)
+  end
+end
+
+local function enviarParaClipboard(self, nitro, texto)
+  local s = tostring(texto or "")
+  if s == "" then
+    return false, "nada para copiar"
+  end
+
+  local copiouSistema = false
+  if type(nitro) == "table" then
+    if type(nitro.copy) == "function" then
+      copiouSistema = pcall(nitro.copy, s)
+    elseif type(nitro.setClipboard) == "function" then
+      copiouSistema = pcall(nitro.setClipboard, s)
+    elseif type(nitro.clipboard) == "table" and type(nitro.clipboard.set) == "function" then
+      copiouSistema = pcall(nitro.clipboard.set, s)
+    end
+  end
+
+  if type(_G) == "table" then
+    _G._nitro_clipboard = s
+  end
+  if self.sessao then
+    self.sessao.ultimoCopiado = s
+  end
+
+  return true, copiouSistema
+end
+
+local function copiarUltimaResposta(self, nitro, tudo)
+  local conv = getConversaAtiva(self)
+  local texto = ""
+
+  if tudo then
+    local partes = {}
+    for _, item in ipairs(conv.historico) do
+      local tag = (item.autor == "voce") and "Voce: "
+        or (item.autor == "ia") and "Nitro IA: "
+        or (item.autor == "fs") and "[FS] "
+        or "[i] "
+      table.insert(partes, tag .. tostring(item.texto or ""))
+    end
+    texto = table.concat(partes, "\n\n")
+  else
+    for i = #conv.historico, 1, -1 do
+      if conv.historico[i].autor == "ia" then
+        texto = conv.historico[i].texto
+        break
+      end
+    end
+    if texto == "" and #conv.historico > 0 then
+      texto = conv.historico[#conv.historico].texto
+    end
+    if texto == "" then
+      texto = self.entrada or ""
+    end
+  end
+
+  local ok, info = enviarParaClipboard(self, nitro, texto)
+  if ok then
+    if info then
+      self.msg = "Copiado (" .. tostring(#texto) .. " B)."
+    else
+      self.msg = "Copiado na sessao (" .. tostring(#texto) .. " B)."
+    end
+    self.msgCor = nitro.colors.ok
+  else
+    self.msg = "Nada para copiar."
+    self.msgCor = nitro.colors.warn
   end
 end
 
@@ -826,7 +896,7 @@ local function desenhar(self, nitro)
 
   -- Status e atalhos
   nitro.put(ox + 2, oy + h - 1, self.msg or "", self.msgCor or c.dim, c.bg, w - 2)
-  nitro.put(ox + 2, oy + h, "Enter envia | Tab barra | Setas rolam | /modo | /ajuda | Esc sai", c.dim, c.bg, w - 2)
+  nitro.put(ox + 2, oy + h, "Enter envia | Ins copia | Tab barra | Setas rolam | /ajuda | Esc sai", c.dim, c.bg, w - 2)
 end
 
 local function tratarComando(self, texto, nitro)
@@ -854,6 +924,10 @@ local function tratarComando(self, texto, nitro)
 
   elseif cmd == "/chat" then
     alternarModo(self, nitro, "chat")
+    return true
+
+  elseif cmd == "/copiar" then
+    copiarUltimaResposta(self, nitro, string.lower(arg) == "tudo")
     return true
 
   elseif cmd == "/pasta" then
@@ -1018,7 +1092,7 @@ local function tratarComando(self, texto, nitro)
     addHistorico(
       self,
       "info",
-      "Comandos: /modo <chat|cowork>, /novo, /renomear <nome>, /apagar, /limpar, /barra, /salvar, /carregar. " ..
+      "Comandos: /modo <chat|cowork>, /copiar [tudo], /novo, /renomear <nome>, /apagar, /limpar, /barra, /salvar, /carregar. " ..
       "Cowork (nitro.fs): /ls [pasta], /pasta <dir>, /ler <arq>, /mover <orig> <dest>, /exportar <arq>."
     )
     self.rolagem = 0
@@ -1131,6 +1205,9 @@ return {
       return false
     elseif code == 15 then
       self.sessao.mostrarBarra = not self.sessao.mostrarBarra
+      return true
+    elseif code == 210 then -- Insert / Ctrl + Insert
+      copiarUltimaResposta(self, nitro, false)
       return true
     elseif code == 200 then
       self.rolagem = (self.rolagem or 0) + 1
