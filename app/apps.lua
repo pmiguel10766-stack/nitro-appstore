@@ -15,4 +15,5 @@ return {
  { name = "PainelSenhas", file = "painel.lua", desc = "Painel de chamadas da fila", cat = "ferramentas", ver = "2.4" },
  { name = "NitroPOS", file = "pos.lua", desc = "Caixa com carrinho, estoque e recibo", cat = "ferramentas", ver = "1.0" },
  { name = "Nitro IA", file = "groq.lua", desc = "Assistente de IA conectado via nitro.ia()", cat = "ferramentas", ver = "1.3" },
+ { name = "CCDoom", file = "ccdoom.lua", desc = "Shooter 3D estilo Doom com 8 fases e modo infinito", cat = "jogo", ver = "1.0" },
 }
