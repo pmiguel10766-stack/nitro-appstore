@@ -221,6 +221,7 @@ local function copiarUltimaResposta(self, nitro, tudo)
 end
 
 local function novaConversa(self, nitro)
+  nitro = nitro or self._nitro
   local c = getCores(nitro)
   local s = self.sessao
   local atual = getConversaAtiva(self)
@@ -241,6 +242,7 @@ local function novaConversa(self, nitro)
 end
 
 local function apagarAtiva(self, nitro)
+  nitro = nitro or self._nitro
   local c = getCores(nitro)
   local s = self.sessao
   if #s.conversas > 1 then
@@ -259,6 +261,7 @@ local function apagarAtiva(self, nitro)
 end
 
 local function alternarModo(self, nitro, destino)
+  nitro = nitro or self._nitro
   local c = getCores(nitro)
   local conv = getConversaAtiva(self)
   if destino == "chat" or destino == "cowork" then
@@ -627,6 +630,7 @@ local function montarTabelaCfg(self)
 end
 
 local function salvarDisco(self, nitro)
+  nitro = nitro or self._nitro
   local ok, err = pcall(function()
     if not nitro or not nitro.cfg or not nitro.cfg.save then
       error("sem suporte a gravacao")
@@ -637,6 +641,7 @@ local function salvarDisco(self, nitro)
 end
 
 local function carregarDisco(self, nitro)
+  nitro = nitro or self._nitro
   local ok, dados = pcall(function()
     if not nitro or not nitro.cfg or not nitro.cfg.load then
       error("sem suporte a gravacao")
@@ -725,7 +730,7 @@ end
 
 local function desenhar(self, nitro)
   nitro = nitro or self._nitro
-  if not nitro then
+  if type(nitro) ~= "table" or type(nitro.colors) ~= "table" or type(nitro.rect) ~= "function" or type(nitro.put) ~= "function" then
     return
   end
   local ox, oy = self.x or 0, self.y or 0
@@ -945,6 +950,7 @@ local function desenhar(self, nitro)
 end
 
 local function tratarComando(self, texto, nitro)
+  nitro = nitro or self._nitro
   local c = getCores(nitro)
   local cmd, arg = string.match(texto, "^(%S+)%s*(.*)$")
   cmd = string.lower(cmd or "")
@@ -1191,6 +1197,13 @@ local function enviarPergunta(self, nitro)
   local passos = (conv.modo == "cowork") and MAX_PASSOS_COWORK or 1
 
   for passo = 1, passos do
+    if type(nitro) ~= "table" or type(nitro.ia) ~= "function" then
+      local msgErro = "API nitro.ia indisponivel."
+      addHistorico(self, "info", "Erro: " .. msgErro)
+      self.msg = msgErro
+      self.msgCor = c.err
+      break
+    end
     local prompt = montarPrompt(self, texto, contextoFS)
     local resposta, erro = nitro.ia(prompt)
 
@@ -1378,6 +1391,9 @@ return {
       end
       if #texto > MAX_PROMPT then
         return "prompt grande demais (max 1000)"
+      end
+      if type(nitro) ~= "table" or type(nitro.ia) ~= "function" then
+        return "API nitro.ia indisponivel"
       end
       local resposta, erro = nitro.ia(texto)
       if resposta then
