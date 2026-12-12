@@ -1,10 +1,10 @@
 -- name: Nitro IA
 -- desc: Assistente de IA com Modo Chat e Modo Cowork (API nitro.fs)
--- ver: 5.3
+-- ver: 5.4
 -- LIMITES:
 -- - Usa nitro.ia(prompt). Prompt ate 1000 caracteres.
 -- - Resposta ate 8 KB. Espera maxima 15 s. Um pedido por vez.
--- - Cowork usa nitro.fs (list, read, write, move) na pasta autorizada.
+-- - Cowork usa nitro.listDir, readFile e writeFile dentro de /Download/.
 -- - Historico preservado na sessao; /salvar tenta gravar em disco se permitido.
 
 local MAX_PROMPT = 1000
@@ -296,73 +296,68 @@ local function resolverCaminho(conv, caminho)
   return p
 end
 
--- Wrappers seguros para a API nitro.fs
+-- Adaptador de arquivos: usa a API real do Nitro OS (listDir, readFile, writeFile).
+-- So /Download/ pode ser gravado; caminhos relativos ficam dentro de /Download/.
+local BASE_FS = "/Download/"
+
+local function caminhoReal(p)
+  p = tostring(p or "")
+  if string.sub(p, 1, 1) == "/" then
+    return p
+  end
+  return BASE_FS .. p
+end
+
 local function fsDisponivel(nitro)
-  return type(nitro) == "table" and type(nitro.fs) == "table"
+  return type(nitro) == "table" and type(nitro.readFile) == "function"
 end
 
 local function fsListar(nitro, conv, pasta)
-  if not fsDisponivel(nitro) or type(nitro.fs.list) ~= "function" then
-    return nil, "API nitro.fs.list indisponivel"
+  if type(nitro) ~= "table" or type(nitro.listDir) ~= "function" then
+    return nil, "API nitro.listDir indisponivel"
   end
-  local alvo = resolverCaminho(conv, pasta)
-  local ok, res, err = pcall(nitro.fs.list, alvo)
+  local alvo = caminhoReal(resolverCaminho(conv, pasta))
+  local ok, res = pcall(nitro.listDir, alvo)
   if not ok then
     return nil, tostring(res)
   end
-  if res == nil then
-    return nil, tostring(err or "acesso negado ou pasta invalida")
+  if type(res) ~= "table" then
+    return nil, "pasta invalida ou sem acesso (so /apps e /Download)"
   end
-  if type(res) == "table" then
-    return res
-  end
-  return { tostring(res) }
+  return res
 end
 
 local function fsLer(nitro, conv, caminho)
-  if not fsDisponivel(nitro) or type(nitro.fs.read) ~= "function" then
-    return nil, "API nitro.fs.read indisponivel"
+  if type(nitro) ~= "table" or type(nitro.readFile) ~= "function" then
+    return nil, "API nitro.readFile indisponivel"
   end
-  local alvo = resolverCaminho(conv, caminho)
-  local ok, res, err = pcall(nitro.fs.read, alvo)
+  local ok, res = pcall(nitro.readFile, caminhoReal(resolverCaminho(conv, caminho)))
   if not ok then
     return nil, tostring(res)
   end
-  if res == nil then
-    return nil, tostring(err or "nao foi possivel ler o arquivo")
+  if type(res) ~= "string" then
+    return nil, "nao foi possivel ler (nao existe ou fora de /apps e /Download)"
   end
-  return tostring(res)
+  return res
 end
 
 local function fsEscrever(nitro, conv, caminho, conteudo)
-  if not fsDisponivel(nitro) or type(nitro.fs.write) ~= "function" then
-    return false, "API nitro.fs.write indisponivel"
+  if type(nitro) ~= "table" or type(nitro.writeFile) ~= "function" then
+    return false, "API nitro.writeFile indisponivel"
   end
-  local alvo = resolverCaminho(conv, caminho)
-  local ok, res, err = pcall(nitro.fs.write, alvo, tostring(conteudo or ""))
+  local alvo = caminhoReal(resolverCaminho(conv, caminho))
+  local ok, res = pcall(nitro.writeFile, alvo, tostring(conteudo or ""))
   if not ok then
     return false, tostring(res)
   end
-  if res == false or res == nil then
-    return false, tostring(err or "falha ao gravar arquivo")
+  if res ~= true then
+    return false, "falha ao gravar (so /Download/, maximo 64 KB)"
   end
   return true, alvo
 end
 
 local function fsMover(nitro, conv, origem, destino)
-  if not fsDisponivel(nitro) or type(nitro.fs.move) ~= "function" then
-    return false, "API nitro.fs.move indisponivel"
-  end
-  local orig = resolverCaminho(conv, origem)
-  local dest = resolverCaminho(conv, destino)
-  local ok, res, err = pcall(nitro.fs.move, orig, dest)
-  if not ok then
-    return false, tostring(res)
-  end
-  if res == false or res == nil then
-    return false, tostring(err or "falha ao mover arquivo")
-  end
-  return true, orig .. " -> " .. dest
+  return false, "mover nao existe na API atual (use /exportar para criar um arquivo novo)"
 end
 
 local function quebrar(texto, largura)
