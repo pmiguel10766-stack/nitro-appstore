@@ -1,6 +1,6 @@
 -- name: Nitro IA
 -- desc: Assistente de IA com Modo Chat e Modo Cowork (API nitro.fs)
--- ver: 5.1
+-- ver: 5.2
 -- LIMITES:
 -- - Usa nitro.ia(prompt). Prompt ate 1000 caracteres.
 -- - Resposta ate 8 KB. Espera maxima 15 s. Um pedido por vez.
@@ -109,6 +109,27 @@ local function addHistorico(self, autor, texto)
   })
   while #conv.historico > MAX_HIST do
     table.remove(conv.historico, 1)
+  end
+end
+
+local function colarTexto(self, texto, nitro)
+  if self.ocupado then
+    return
+  end
+  local s = tostring(texto or "")
+  s = string.gsub(s, "[\r\n]+", " ")
+  s = string.gsub(s, "[^%g ]", "")
+  if s == "" then
+    return
+  end
+  local livre = MAX_PROMPT - #self.entrada
+  if livre > 0 then
+    self.entrada = self.entrada .. string.sub(s, 1, livre)
+    self.msg = "Colado (" .. tostring(math.min(#s, livre)) .. " B)."
+    self.msgCor = nitro.colors.ok
+  else
+    self.msg = "Limite de " .. tostring(MAX_PROMPT) .. " caracteres atingido."
+    self.msgCor = nitro.colors.warn
   end
 end
 
@@ -896,7 +917,7 @@ local function desenhar(self, nitro)
 
   -- Status e atalhos
   nitro.put(ox + 2, oy + h - 1, self.msg or "", self.msgCor or c.dim, c.bg, w - 2)
-  nitro.put(ox + 2, oy + h, "Enter envia | Ins copia | Tab barra | Setas rolam | /ajuda | Esc sai", c.dim, c.bg, w - 2)
+  nitro.put(ox + 2, oy + h, "Enter envia | Ctrl+Ins cola | Tab barra | Setas rolam | /ajuda | Esc sai", c.dim, c.bg, w - 2)
 end
 
 local function tratarComando(self, texto, nitro)
@@ -1206,9 +1227,6 @@ return {
     elseif code == 15 then
       self.sessao.mostrarBarra = not self.sessao.mostrarBarra
       return true
-    elseif code == 210 then -- Insert / Ctrl + Insert
-      copiarUltimaResposta(self, nitro, false)
-      return true
     elseif code == 200 then
       self.rolagem = (self.rolagem or 0) + 1
       return true
@@ -1229,6 +1247,9 @@ return {
         self.entrada = string.sub(self.entrada, 1, #self.entrada - 1)
       end
       return true
+    elseif type(char) == "string" and #char > 0 then
+      colarTexto(self, char, nitro)
+      return true
     elseif type(char) == "number" and char >= 32 and char <= 126 then
       if not self.ocupado and #self.entrada < MAX_PROMPT then
         self.entrada = self.entrada .. string.char(char)
@@ -1236,6 +1257,18 @@ return {
       return true
     end
 
+    return true
+  end,
+
+  onClipboard = function(self, texto, nitro)
+    initEstado(self, nitro)
+    colarTexto(self, texto, nitro)
+    return true
+  end,
+
+  onPaste = function(self, texto, nitro)
+    initEstado(self, nitro)
+    colarTexto(self, texto, nitro)
     return true
   end,
 
