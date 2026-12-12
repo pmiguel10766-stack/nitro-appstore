@@ -1,6 +1,6 @@
 -- name: Nitro IA
 -- desc: Assistente de IA com Modo Chat e Modo Cowork (API nitro.fs)
--- ver: 5.2
+-- ver: 5.3
 -- LIMITES:
 -- - Usa nitro.ia(prompt). Prompt ate 1000 caracteres.
 -- - Resposta ate 8 KB. Espera maxima 15 s. Um pedido por vez.
@@ -76,15 +76,28 @@ local function getConversaAtiva(self)
   return conv
 end
 
+local function getCores(nitro)
+  if type(nitro) == "table" and type(nitro.colors) == "table" then
+    return nitro.colors
+  end
+  return {}
+end
+
 local function initEstado(self, nitro)
+  if nitro then
+    self._nitro = nitro
+  else
+    nitro = self._nitro
+  end
   local sessao = getSessao()
   self.sessao = sessao
   if self.entrada == nil then
+    local c = getCores(nitro)
     self.entrada = ""
     self.ocupado = false
     self.statusFS = false
     self.msg = "Pronto."
-    self.msgCor = nitro.colors.dim
+    self.msgCor = c.dim
     self.rolagem = 0
   end
 end
@@ -116,6 +129,8 @@ local function colarTexto(self, texto, nitro)
   if self.ocupado then
     return
   end
+  nitro = nitro or self._nitro
+  local c = getCores(nitro)
   local s = tostring(texto or "")
   s = string.gsub(s, "[\r\n]+", " ")
   s = string.gsub(s, "[^%g ]", "")
@@ -126,10 +141,10 @@ local function colarTexto(self, texto, nitro)
   if livre > 0 then
     self.entrada = self.entrada .. string.sub(s, 1, livre)
     self.msg = "Colado (" .. tostring(math.min(#s, livre)) .. " B)."
-    self.msgCor = nitro.colors.ok
+    self.msgCor = c.ok
   else
     self.msg = "Limite de " .. tostring(MAX_PROMPT) .. " caracteres atingido."
-    self.msgCor = nitro.colors.warn
+    self.msgCor = c.warn
   end
 end
 
@@ -161,6 +176,8 @@ local function enviarParaClipboard(self, nitro, texto)
 end
 
 local function copiarUltimaResposta(self, nitro, tudo)
+  nitro = nitro or self._nitro
+  local c = getCores(nitro)
   local conv = getConversaAtiva(self)
   local texto = ""
 
@@ -196,20 +213,21 @@ local function copiarUltimaResposta(self, nitro, tudo)
     else
       self.msg = "Copiado na sessao (" .. tostring(#texto) .. " B)."
     end
-    self.msgCor = nitro.colors.ok
+    self.msgCor = c.ok
   else
     self.msg = "Nada para copiar."
-    self.msgCor = nitro.colors.warn
+    self.msgCor = c.warn
   end
 end
 
 local function novaConversa(self, nitro)
+  local c = getCores(nitro)
   local s = self.sessao
   local atual = getConversaAtiva(self)
   if #atual.historico == 0 then
     self.rolagem = 0
     self.msg = "Ja esta em uma nova conversa."
-    self.msgCor = nitro.colors.dim
+    self.msgCor = c.dim
     return
   end
   table.insert(s.conversas, 1, criarConversa(nil, atual.modo))
@@ -219,10 +237,11 @@ local function novaConversa(self, nitro)
   s.ativaIdx = 1
   self.rolagem = 0
   self.msg = "Nova conversa criada (" .. atual.modo .. ")."
-  self.msgCor = nitro.colors.ok
+  self.msgCor = c.ok
 end
 
 local function apagarAtiva(self, nitro)
+  local c = getCores(nitro)
   local s = self.sessao
   if #s.conversas > 1 then
     table.remove(s.conversas, s.ativaIdx)
@@ -236,10 +255,11 @@ local function apagarAtiva(self, nitro)
     self.msg = "Conversa reiniciada."
   end
   self.rolagem = 0
-  self.msgCor = nitro.colors.ok
+  self.msgCor = c.ok
 end
 
 local function alternarModo(self, nitro, destino)
+  local c = getCores(nitro)
   local conv = getConversaAtiva(self)
   if destino == "chat" or destino == "cowork" then
     conv.modo = destino
@@ -249,10 +269,10 @@ local function alternarModo(self, nitro, destino)
   self.rolagem = 0
   if conv.modo == "cowork" then
     self.msg = "Modo Cowork ativo (acesso via nitro.fs)."
-    self.msgCor = nitro.colors.accent
+    self.msgCor = c.accent
   else
     self.msg = "Modo Chat ativo."
-    self.msgCor = nitro.colors.ok
+    self.msgCor = c.ok
   end
 end
 
@@ -704,6 +724,10 @@ local function linhaSugestao(h, i)
 end
 
 local function desenhar(self, nitro)
+  nitro = nitro or self._nitro
+  if not nitro then
+    return
+  end
   local ox, oy = self.x or 0, self.y or 0
   local w, h = self.w or 78, self.h or 24
   local c = nitro.colors
@@ -921,6 +945,7 @@ local function desenhar(self, nitro)
 end
 
 local function tratarComando(self, texto, nitro)
+  local c = getCores(nitro)
   local cmd, arg = string.match(texto, "^(%S+)%s*(.*)$")
   cmd = string.lower(cmd or "")
   arg = string.match(arg or "", "^%s*(.-)%s*$") or ""
@@ -935,7 +960,7 @@ local function tratarComando(self, texto, nitro)
       alternarModo(self, nitro, alvo ~= "" and alvo or nil)
     else
       self.msg = "Use: /modo chat ou /modo cowork"
-      self.msgCor = nitro.colors.warn
+      self.msgCor = c.warn
     end
     return true
 
@@ -961,7 +986,7 @@ local function tratarComando(self, texto, nitro)
     end
     self.rolagem = 0
     self.msg = "Pasta atualizada."
-    self.msgCor = nitro.colors.ok
+    self.msgCor = c.ok
     return true
 
   elseif cmd == "/ls" or cmd == "/listar" then
@@ -971,11 +996,11 @@ local function tratarComando(self, texto, nitro)
       local resumo = (#lista > 0) and table.concat(lista, ", ") or "(pasta vazia)"
       addHistorico(self, "fs", "Arquivos: " .. resumo)
       self.msg = "Listagem concluida."
-      self.msgCor = nitro.colors.ok
+      self.msgCor = c.ok
     else
       addHistorico(self, "info", "Erro FS: " .. tostring(err))
       self.msg = tostring(err)
-      self.msgCor = nitro.colors.err
+      self.msgCor = c.err
     end
     self.rolagem = 0
     return true
@@ -983,7 +1008,7 @@ local function tratarComando(self, texto, nitro)
   elseif cmd == "/ler" then
     if arg == "" then
       self.msg = "Use: /ler <arquivo>"
-      self.msgCor = nitro.colors.warn
+      self.msgCor = c.warn
       return true
     end
     local conv = getConversaAtiva(self)
@@ -991,11 +1016,11 @@ local function tratarComando(self, texto, nitro)
     if conteudo then
       addHistorico(self, "fs", "Conteudo de " .. arg .. ":\n" .. conteudo)
       self.msg = "Arquivo lido (" .. tostring(#conteudo) .. " B)."
-      self.msgCor = nitro.colors.ok
+      self.msgCor = c.ok
     else
       addHistorico(self, "info", "Erro FS: " .. tostring(err))
       self.msg = tostring(err)
-      self.msgCor = nitro.colors.err
+      self.msgCor = c.err
     end
     self.rolagem = 0
     return true
@@ -1004,7 +1029,7 @@ local function tratarComando(self, texto, nitro)
     local orig, dest = string.match(arg, "^(%S+)%s+(%S+)$")
     if not orig or not dest then
       self.msg = "Use: /mover <origem> <destino>"
-      self.msgCor = nitro.colors.warn
+      self.msgCor = c.warn
       return true
     end
     local conv = getConversaAtiva(self)
@@ -1012,11 +1037,11 @@ local function tratarComando(self, texto, nitro)
     if ok then
       addHistorico(self, "fs", "Movido: " .. tostring(info))
       self.msg = "Arquivo movido."
-      self.msgCor = nitro.colors.ok
+      self.msgCor = c.ok
     else
       addHistorico(self, "info", "Erro FS: " .. tostring(info))
       self.msg = tostring(info)
-      self.msgCor = nitro.colors.err
+      self.msgCor = c.err
     end
     self.rolagem = 0
     return true
@@ -1024,7 +1049,7 @@ local function tratarComando(self, texto, nitro)
   elseif cmd == "/exportar" then
     if arg == "" then
       self.msg = "Use: /exportar <arquivo.txt|csv|md>"
-      self.msgCor = nitro.colors.warn
+      self.msgCor = c.warn
       return true
     end
     local conv = getConversaAtiva(self)
@@ -1037,18 +1062,18 @@ local function tratarComando(self, texto, nitro)
     end
     if not ultimaIA then
       self.msg = "Nenhuma resposta da IA para exportar."
-      self.msgCor = nitro.colors.warn
+      self.msgCor = c.warn
       return true
     end
     local ok, info = fsEscrever(nitro, conv, arg, ultimaIA)
     if ok then
       addHistorico(self, "fs", "Exportado: " .. tostring(info) .. " (" .. tostring(#ultimaIA) .. " B)")
       self.msg = "Exportado com sucesso."
-      self.msgCor = nitro.colors.ok
+      self.msgCor = c.ok
     else
       addHistorico(self, "info", "Erro FS: " .. tostring(info))
       self.msg = tostring(info)
-      self.msgCor = nitro.colors.err
+      self.msgCor = c.err
     end
     self.rolagem = 0
     return true
@@ -1060,19 +1085,19 @@ local function tratarComando(self, texto, nitro)
     conv.autoNome = true
     self.rolagem = 0
     self.msg = "Conversa limpa."
-    self.msgCor = nitro.colors.ok
+    self.msgCor = c.ok
     return true
 
   elseif cmd == "/renomear" or cmd == "/titulo" then
     if arg == "" then
       self.msg = "Use: /renomear <nome>"
-      self.msgCor = nitro.colors.warn
+      self.msgCor = c.warn
     else
       local conv = getConversaAtiva(self)
       conv.nome = arg
       conv.autoNome = false
       self.msg = "Conversa renomeada."
-      self.msgCor = nitro.colors.ok
+      self.msgCor = c.ok
     end
     return true
 
@@ -1083,17 +1108,17 @@ local function tratarComando(self, texto, nitro)
   elseif cmd == "/barra" then
     self.sessao.mostrarBarra = not self.sessao.mostrarBarra
     self.msg = self.sessao.mostrarBarra and "Barra exibida." or "Barra oculta."
-    self.msgCor = nitro.colors.dim
+    self.msgCor = c.dim
     return true
 
   elseif cmd == "/salvar" then
     local ok, err = salvarDisco(self, nitro)
     if ok then
       self.msg = "Historico salvo (max. 16 KB)."
-      self.msgCor = nitro.colors.ok
+      self.msgCor = c.ok
     else
       self.msg = "Nao foi possivel salvar: " .. tostring(err)
-      self.msgCor = nitro.colors.dim
+      self.msgCor = c.dim
     end
     return true
 
@@ -1102,10 +1127,10 @@ local function tratarComando(self, texto, nitro)
     if ok then
       self.rolagem = 0
       self.msg = "Historico carregado."
-      self.msgCor = nitro.colors.ok
+      self.msgCor = c.ok
     else
       self.msg = "Nao foi possivel carregar: " .. tostring(err)
-      self.msgCor = nitro.colors.dim
+      self.msgCor = c.dim
     end
     return true
 
@@ -1118,7 +1143,7 @@ local function tratarComando(self, texto, nitro)
     )
     self.rolagem = 0
     self.msg = "Ajuda exibida."
-    self.msgCor = nitro.colors.dim
+    self.msgCor = c.dim
     return true
   end
 
@@ -1126,9 +1151,12 @@ local function tratarComando(self, texto, nitro)
 end
 
 local function enviarPergunta(self, nitro)
+  nitro = nitro or self._nitro
+  local c = getCores(nitro)
+
   if self.ocupado then
     self.msg = "Aguarde a resposta anterior."
-    self.msgCor = nitro.colors.warn
+    self.msgCor = c.warn
     return
   end
 
@@ -1156,7 +1184,7 @@ local function enviarPergunta(self, nitro)
   self.ocupado = true
   self.statusFS = false
   self.msg = "Pensando..."
-  self.msgCor = nitro.colors.dim
+  self.msgCor = c.dim
   desenhar(self, nitro)
 
   local contextoFS = ""
@@ -1170,7 +1198,7 @@ local function enviarPergunta(self, nitro)
       local msgErro = tostring(erro or "falha desconhecida")
       addHistorico(self, "info", "Erro: " .. msgErro)
       self.msg = msgErro
-      self.msgCor = nitro.colors.err
+      self.msgCor = c.err
       break
     end
 
@@ -1193,13 +1221,13 @@ local function enviarPergunta(self, nitro)
         desenhar(self, nitro)
       else
         self.msg = executou and "Cowork concluido." or "Pronto."
-        self.msgCor = nitro.colors.ok
+        self.msgCor = c.ok
         break
       end
     else
       addHistorico(self, "ia", resposta)
       self.msg = "Pronto."
-      self.msgCor = nitro.colors.ok
+      self.msgCor = c.ok
       break
     end
   end
@@ -1216,11 +1244,12 @@ return {
 
   body = function(self, nitro)
     initEstado(self, nitro)
-    desenhar(self, nitro)
+    desenhar(self, nitro or self._nitro)
   end,
 
   onKey = function(self, char, code, nitro)
     initEstado(self, nitro)
+    nitro = nitro or self._nitro
 
     if code == 1 then
       return false
@@ -1262,22 +1291,24 @@ return {
 
   onClipboard = function(self, texto, nitro)
     initEstado(self, nitro)
-    colarTexto(self, texto, nitro)
+    colarTexto(self, texto, nitro or self._nitro)
     return true
   end,
 
   onPaste = function(self, texto, nitro)
     initEstado(self, nitro)
-    colarTexto(self, texto, nitro)
+    colarTexto(self, texto, nitro or self._nitro)
     return true
   end,
 
   onTouch = function(self, x, y, nitro)
     initEstado(self, nitro)
+    nitro = nitro or self._nitro
     if self.ocupado then
       return true
     end
 
+    local c = getCores(nitro)
     local ox, oy = self.x or 0, self.y or 0
     local w, h = self.w or 78, self.h or 24
     local rx, ry = x - ox, y - oy
@@ -1309,7 +1340,7 @@ return {
             self.sessao.ativaIdx = idx
             self.rolagem = 0
             self.msg = "Conversa: " .. self.sessao.conversas[idx].nome
-            self.msgCor = nitro.colors.dim
+            self.msgCor = c.dim
           end
         end
         return true
