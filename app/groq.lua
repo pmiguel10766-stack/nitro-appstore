@@ -1,4 +1,4 @@
--- name: Nitro IA
+- name: Nitro IA
 -- desc: Assistente de IA com Modo Chat e Modo Cowork (API nitro.fs)
 -- ver: 5.4
 -- LIMITES:
@@ -626,13 +626,19 @@ end
 
 local function salvarDisco(self, nitro)
   nitro = nitro or self._nitro
-  local ok, err = pcall(function()
+  local ok, res, err = pcall(function()
     if not nitro or not nitro.cfg or not nitro.cfg.save then
       error("sem suporte a gravacao")
     end
-    nitro.cfg.save(APP_CFG, montarTabelaCfg(self))
+    return nitro.cfg.save(APP_CFG, montarTabelaCfg(self))
   end)
-  return ok, err
+  if not ok then
+    return false, res
+  end
+  if res == false then
+    return false, tostring(err or "save retornou false")
+  end
+  return true
 end
 
 local function carregarDisco(self, nitro)
@@ -646,8 +652,11 @@ local function carregarDisco(self, nitro)
   if not ok then
     return false, dados
   end
-  if type(dados) ~= "table" or type(dados.conversas) ~= "table" or #dados.conversas == 0 then
-    return false, "nada salvo ainda"
+  if type(dados) ~= "table" then
+    return false, "retorno=" .. type(dados) .. ": " .. string.sub(tostring(dados), 1, 30)
+  end
+  if type(dados.conversas) ~= "table" or #dados.conversas == 0 then
+    return false, "tabela sem conversas (" .. tostring(next(dados)) .. ")"
   end
 
   local novas = {}
