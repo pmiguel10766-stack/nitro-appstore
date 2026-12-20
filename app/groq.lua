@@ -628,16 +628,12 @@ local function salvarDisco(self, nitro)
   nitro = nitro or self._nitro
   local ok, res, err = pcall(function()
     if not nitro or not nitro.cfg or not nitro.cfg.save then
-      error("sem suporte a gravacao")
+      error("sem gravacao")
     end
     return nitro.cfg.save(APP_CFG, montarTabelaCfg(self))
   end)
-  if not ok then
-    return false, res
-  end
-  if res == false then
-    return false, tostring(err or "save retornou false")
-  end
+  if not ok then return false, res end
+  if res == false then return false, tostring(err or "false") end
   return true
 end
 
@@ -645,18 +641,16 @@ local function carregarDisco(self, nitro)
   nitro = nitro or self._nitro
   local ok, dados = pcall(function()
     if not nitro or not nitro.cfg or not nitro.cfg.load then
-      error("sem suporte a gravacao")
+      error("sem gravacao")
     end
     return nitro.cfg.load(APP_CFG)
   end)
-  if not ok then
-    return false, dados
-  end
+  if not ok then return false, dados end
   if type(dados) ~= "table" then
-    return false, "retorno=" .. type(dados) .. ": " .. string.sub(tostring(dados), 1, 30)
+    return false, "tipo=" .. type(dados) .. ":" .. string.sub(tostring(dados), 1, 20)
   end
   if type(dados.conversas) ~= "table" or #dados.conversas == 0 then
-    return false, "tabela sem conversas (" .. tostring(next(dados)) .. ")"
+    return false, "sem conversas (n=" .. tostring(#dados) .. ",c=" .. type(dados.conversas) .. ")"
   end
 
   local novas = {}
