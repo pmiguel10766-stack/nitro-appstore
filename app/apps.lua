@@ -20,4 +20,5 @@ return {
  { name = "NetBench", file = "netbench.lua", desc = "Testa GitHub e IA local: estado, tamanho e tempo", cat = "sistema", ver = "1.0" },
  { name = "Raycaster 3D", file = "raycaster.lua", desc = "Labirinto 3D em modo raycaster", cat = "jogos", ver = "1.1" },
  { name = "Nitro MapMaker", file = "mapmaker.lua", desc = "Editor de mapas 16x16 para o Raycaster 3D", cat = "ferramentas", ver = "0.1" },
+ { name = "Jornal", file = "jornal.lua", desc = "Boletim de avisos e releases", cat = "ferramentas", ver = "1.0" },
 }
