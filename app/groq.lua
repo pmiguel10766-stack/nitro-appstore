@@ -624,13 +624,71 @@ local function montarTabelaCfg(self)
   return saida
 end
 
+local function escCfg(s)
+  s = tostring(s or "")
+  s = string.gsub(s, "%%", "%%25")
+  s = string.gsub(s, "\\", "%%5C")
+  s = string.gsub(s, "\"", "%%22")
+  s = string.gsub(s, "'", "%%27")
+  s = string.gsub(s, "\r", "")
+  s = string.gsub(s, "\n", "%%0A")
+  s = string.gsub(s, "\t", "%%09")
+  s = string.gsub(s, "|", "%%7C")
+  s = string.gsub(s, ";", "%%3B")
+  return s
+end
+
+local function unescCfg(s)
+  s = tostring(s or "")
+  s = string.gsub(s, "%%3B", ";")
+  s = string.gsub(s, "%%7C", "|")
+  s = string.gsub(s, "%%09", "\t")
+  s = string.gsub(s, "%%0A", "\n")
+  s = string.gsub(s, "%%27", "'")
+  s = string.gsub(s, "%%22", "\"")
+  s = string.gsub(s, "%%5C", "\\")
+  s = string.gsub(s, "%%25", "%%")
+  return s
+end
+
+local function serializarCfg(tbl)
+  local regs = {}
+  for _, conv in ipairs(tbl.conversas or {}) do
+    table.insert(regs, "C|" .. escCfg(conv.modo or "chat") .. "|" .. escCfg(conv.nome or "Conversa") .. "|" .. escCfg(conv.pastaAtual or ""))
+    for _, item in ipairs(conv.historico or {}) do
+      table.insert(regs, "M|" .. escCfg(item.autor or "info") .. "|" .. escCfg(item.texto or ""))
+    end
+  end
+  return table.concat(regs, ";")
+end
+
+local function desserializarCfg(texto)
+  local novas = {}
+  local atual = nil
+  for reg in string.gmatch(tostring(texto or "") .. ";", "([^;]*);") do
+    if reg ~= "" then
+      local tipo, a, b, c = string.match(reg, "^([^|]+)|([^|]*)|([^|]*)|?(.*)$")
+      if tipo == "C" then
+        atual = criarConversa(unescCfg(b), unescCfg(a))
+        atual.autoNome = false
+        atual.pastaAtual = unescCfg(c)
+        table.insert(novas, atual)
+      elseif tipo == "M" and atual then
+        table.insert(atual.historico, { autor = unescCfg(a), texto = unescCfg(b) })
+      end
+    end
+  end
+  return novas
+end
+
 local function salvarDisco(self, nitro)
   nitro = nitro or self._nitro
   local ok, res, err = pcall(function()
     if not nitro or not nitro.cfg or not nitro.cfg.save then
       error("sem gravacao")
     end
-    return nitro.cfg.save(APP_CFG, montarTabelaCfg(self))
+    local plano = serializarCfg(montarTabelaCfg(self))
+    return nitro.cfg.save(APP_CFG, { v = 1, d = plano })
   end)
   if not ok then return false, res end
   if res == false then return false, tostring(err or "false") end
@@ -649,19 +707,25 @@ local function carregarDisco(self, nitro)
   if type(dados) ~= "table" then
     return false, "tipo=" .. type(dados) .. ":" .. string.sub(tostring(dados), 1, 20)
   end
-  if type(dados.conversas) ~= "table" or #dados.conversas == 0 then
-    return false, "sem conversas (n=" .. tostring(#dados) .. ",c=" .. type(dados.conversas) .. ")"
+
+  local novas = nil
+  if type(dados.d) == "string" and dados.d ~= "" then
+    novas = desserializarCfg(dados.d)
+  elseif type(dados.conversas) == "table" and #dados.conversas > 0 then
+    novas = {}
+    for _, c in ipairs(dados.conversas) do
+      local conv = criarConversa(c.nome or "Conversa", c.modo)
+      conv.autoNome = false
+      conv.pastaAtual = c.pastaAtual or ""
+      for _, item in ipairs(c.historico or {}) do
+        table.insert(conv.historico, { autor = item.autor, texto = tostring(item.texto or "") })
+      end
+      table.insert(novas, conv)
+    end
   end
 
-  local novas = {}
-  for _, c in ipairs(dados.conversas) do
-    local conv = criarConversa(c.nome or "Conversa", c.modo)
-    conv.autoNome = false
-    conv.pastaAtual = c.pastaAtual or ""
-    for _, item in ipairs(c.historico or {}) do
-      table.insert(conv.historico, { autor = item.autor, texto = tostring(item.texto or "") })
-    end
-    table.insert(novas, conv)
+  if not novas or #novas == 0 then
+    return false, "nada salvo ainda (d=" .. type(dados.d) .. ")"
   end
   self.sessao.conversas = novas
   self.sessao.ativaIdx = 1
