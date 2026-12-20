@@ -1,4 +1,4 @@
-- name: Nitro IA
+-- name: Nitro IA
 -- desc: Assistente de IA com Modo Chat e Modo Cowork (API nitro.fs)
 -- ver: 5.4
 -- LIMITES:
