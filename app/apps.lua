@@ -14,7 +14,7 @@ return {
  { name = "GuicheControl", file = "guiche.lua", desc = "Controla a fila de senhas", cat = "ferramentas", ver = "2.4" },
  { name = "PainelSenhas", file = "painel.lua", desc = "Painel de chamadas da fila", cat = "ferramentas", ver = "2.4" },
  { name = "NitroPOS", file = "pos.lua", desc = "Caixa com carrinho, estoque e recibo", cat = "ferramentas", ver = "1.0" },
- { name = "Nitro IA", file = "groq.lua", desc = "Assistente de IA conectado via nitro.ia()", cat = "ferramentas", ver = "2.0" },
+ { name = "Nitro IA", file = "groq.lua", desc = "Assistente de IA conectado via nitro.ia()", cat = "ferramentas", ver = "2.1" },
  { name = "CCDoom", file = "ccdoom.lua", desc = "Shooter 3D estilo Doom com 8 fases e modo infinito", cat = "jogo", ver = "1.0" },
  { name = "Lua Fixer", file = "lua_fixer.lua", desc = "Analisa scripts Lua com a IA local", cat = "ferramentas", ver = "1.2" },
  { name = "NetBench", file = "netbench.lua", desc = "Testa GitHub e IA local: estado, tamanho e tempo", cat = "sistema", ver = "1.0" },
