@@ -22,4 +22,5 @@ return {
  { name = "Nitro MapMaker", file = "mapmaker.lua", desc = "Editor de mapas 16x16 para o Raycaster 3D", cat = "ferramentas", ver = "0.1" },
  { name = "Jornal", file = "jornal.lua", desc = "Boletim de avisos e releases", cat = "ferramentas", ver = "1.0" },
   { name = "Radar", file = "radar_meteorologico.lua", desc = "o", cat = "ferramentas", ver = "1.0" },
+ { name = "Editor Lua + IA", file = "script_ia.lua", desc = "IDE Lua widescreen com IA, Run/validador e Fix Erro", cat = "ferramentas", ver = "1.0" },
 }
