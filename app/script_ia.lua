@@ -1,12 +1,11 @@
 -- name: Editor Lua + IA
--- desc: IDE Lua widescreen (Large) com tema Carbon neutro, Run hibrido (sandbox + validador) e Fix Erro
+-- desc: IDE Lua com IA local, validador estatico, save /Download e /apps e config persistente
 
+local CFG_ID = "editor_lua_ia"
 local MAX_PROMPT = 1000
-local MAX_OUTPUT = 240
+local MAX_OUTPUT = 200
 local MAX_FILE = 65536
-local MAX_RUN_PRINTS = 60
-local MAX_RUN_OPS = 80000
-local NOTIFY_GAP = 10
+local NOTIFY_GAP = 11
 
 local KW = {
   ["local"] = true, ["function"] = true, ["if"] = true, ["then"] = true,
@@ -24,16 +23,15 @@ local BUILTIN = {
   ["nitro"] = true, ["self"] = true, ["math"] = true, ["string"] = true,
   ["table"] = true, ["pcall"] = true, ["tostring"] = true, ["tonumber"] = true,
   ["type"] = true, ["pairs"] = true, ["ipairs"] = true, ["print"] = true,
-  ["os"] = true, ["io"] = true, ["require"] = true,
 }
 
 local TAMANHOS = {
   { nome = "Grande",   w = 116, h = 34 },
-  { nome = "Extra",    w = 136, h = 40 },
+  { nome = "Media",    w = 96,  h = 28 },
   { nome = "Compacta", w = 76,  h = 24 },
 }
 
--- ================= UTILITARIOS UTF-8 E CORES =================
+-- ================= UTILITARIOS UTF-8 =================
 
 local function num(v, d)
   if type(v) == "table" then v = v.y or v.x or v[1] end
@@ -92,15 +90,6 @@ local function padCenter(txt, w)
   return string.rep(" ", left) .. txt .. string.rep(" ", right)
 end
 
-local function copiarTabela(src)
-  local dst = {}
-  if type(src) ~= "table" then return dst end
-  for k, v in pairs(src) do
-    dst[k] = v
-  end
-  return dst
-end
-
 local function isNitro(t)
   return type(t) == "table" and (
     type(t.put) == "function" or
@@ -131,11 +120,15 @@ local function extrairCodigoIA(txt)
   if bloco and bloco ~= "" then
     return bloco
   end
+  txt = string.gsub(txt, "^```[%w]*%s*\r?\n", "")
+  txt = string.gsub(txt, "\r?\n```%s*$", "")
   return txt
 end
 
 local function limparNome(nome)
   nome = tostring(nome or "script_ia.lua")
+  nome = string.gsub(nome, "^/+", "")
+  nome = string.gsub(nome, ".*/", "")
   nome = string.gsub(nome, "[^%w_%-%.]", "_")
   if nome == "" or nome == ".lua" then nome = "script_ia.lua" end
   if not string.match(nome, "%.lua$") then
@@ -184,7 +177,7 @@ local function wrapTexto(txt, maxW, maxLines)
   return linhas
 end
 
--- ================= PALETA DE TEMAS (CORES SOLIDAS, ZERO "TUDO AZUL") =================
+-- ================= PALETA DE TEMAS (SALVA EM nitro.cfg) =================
 
 local TEMAS = {
   {
@@ -234,7 +227,8 @@ local app = {
   modificado = false,
   temaIdx = 1,
   linhas = {
-    "-- App Nitro OS",
+    "-- name: Novo App",
+    "-- desc: App feito no Editor Lua + IA",
     "local app = { title = 'Novo App', w = 48, h = 16 }",
     "",
     "function app:body(nitro)",
@@ -254,13 +248,13 @@ local app = {
   iaOcupado = false,
   ultimoMs = 0,
   output = {
-    "[SYS] IDE Lua + IA Large (116x34) pronta.",
-    "[TIP] [R]Run  [F]Fix Erro  [G]Gerar  [K]Fix  [T]Tema  [Z]Janela",
+    "[SYS] Editor Lua + IA pronto (Nitro API 1.67).",
+    "[TIP] [R]Run [S]/Download [P]/apps [L]Load [T]Tema [Z]Tela",
   },
   scrollOut = 0,
   ultimaRespostaIA = "",
   ultimoNotify = 0,
-  -- Estado interno de render e hitboxes
+  _cfgCarregada = false,
   _nitro = nil,
   _ox = 0,
   _oy = 0,
@@ -268,7 +262,6 @@ local app = {
   _h = 34,
   _bodyH = 24,
   _hits = {},
-  _coordMode = nil,
   _lastTouch = "nenhum",
 }
 
@@ -310,9 +303,9 @@ end
 local function avisar(nitro, msg, tipo)
   if not nitro or type(nitro.notify) ~= "function" then return end
   local t = agora(nitro)
-  if t - app.ultimoNotify < NOTIFY_GAP then return end
+  if t > 0 and (t - app.ultimoNotify) < NOTIFY_GAP then return end
   app.ultimoNotify = t
-  pcall(nitro.notify, string.sub(tostring(msg), 1, 40), tipo or "ok")
+  pcall(nitro.notify, usub(tostring(msg), 40), tipo or "ok")
 end
 
 local function pushOut(linha)
@@ -328,12 +321,82 @@ local function pushOut(linha)
   app.scrollOut = math.max(0, #app.output - vis)
 end
 
-local function trocarTema()
-  app.temaIdx = (app.temaIdx % #TEMAS) + 1
-  pushOut("[SYS] Tema alterado para: " .. TEMAS[app.temaIdx].nome)
+-- ================= PERSISTENCIA (nitro.cfg.save / load) =================
+
+local function salvarCfg(nitro, silencioso)
+  nitro = nitro or app._nitro
+  if not nitro or type(nitro.cfg) ~= "table" or type(nitro.cfg.save) ~= "function" then
+    if not silencioso then
+      pushOut("[WARN] nitro.cfg.save indisponivel neste ambiente.")
+    end
+    return false
+  end
+  local dados = {
+    temaIdx = app.temaIdx,
+    sizeIdx = app.sizeIdx,
+    arquivo = app.arquivo,
+    iaModo  = app.iaModo,
+    prompt  = string.sub(app.prompt or "", 1, 500),
+  }
+  local okCall, res, err = pcall(nitro.cfg.save, CFG_ID, dados)
+  if not okCall then
+    if not silencioso then pushOut("[ERR] cfg.save: " .. tostring(res)) end
+    return false
+  end
+  if res == false or (res == nil and err ~= nil) then
+    if not silencioso then pushOut("[ERR] cfg.save: " .. tostring(err or "recusado")) end
+    return false
+  end
+  if not silencioso then
+    pushOut("[CFG] Salvo em /cfg/" .. CFG_ID .. "/ (" .. TEMAS[app.temaIdx].nome .. ").")
+  end
+  return true
 end
 
-local function alternarTamanho(selfRef)
+local function carregarCfg(nitro, selfRef)
+  if app._cfgCarregada then return end
+  app._cfgCarregada = true
+  nitro = nitro or app._nitro
+  if not nitro or type(nitro.cfg) ~= "table" or type(nitro.cfg.load) ~= "function" then
+    return
+  end
+  local okCall, dados = pcall(nitro.cfg.load, CFG_ID)
+  if not okCall or type(dados) ~= "table" then
+    return
+  end
+  if type(dados.temaIdx) == "number" and TEMAS[dados.temaIdx] then
+    app.temaIdx = dados.temaIdx
+  end
+  if type(dados.sizeIdx) == "number" and TAMANHOS[dados.sizeIdx] then
+    app.sizeIdx = dados.sizeIdx
+    local sz = TAMANHOS[app.sizeIdx]
+    app.w = sz.w
+    app.h = sz.h
+    if type(selfRef) == "table" and not isNitro(selfRef) then
+      selfRef.w = sz.w
+      selfRef.h = sz.h
+    end
+  end
+  if type(dados.arquivo) == "string" and dados.arquivo ~= "" then
+    app.arquivo = limparNome(dados.arquivo)
+  end
+  if dados.iaModo == "gerar" or dados.iaModo == "corrigir" or dados.iaModo == "explicar" then
+    app.iaModo = dados.iaModo
+  end
+  if type(dados.prompt) == "string" and dados.prompt ~= "" then
+    app.prompt = string.sub(dados.prompt, 1, MAX_PROMPT)
+  end
+  pushOut(string.format("[CFG] Restaurado: tema %s, janela %s, arq %s",
+    TEMAS[app.temaIdx].nome, TAMANHOS[app.sizeIdx].nome, app.arquivo))
+end
+
+local function trocarTema(nitro)
+  app.temaIdx = (app.temaIdx % #TEMAS) + 1
+  local salvou = salvarCfg(nitro, true)
+  pushOut("[SYS] Tema: " .. TEMAS[app.temaIdx].nome .. (salvou and " (salvo)" or " (nao salvo)"))
+end
+
+local function alternarTamanho(selfRef, nitro)
   app.sizeIdx = (app.sizeIdx % #TAMANHOS) + 1
   local sz = TAMANHOS[app.sizeIdx]
   app.w = sz.w
@@ -342,8 +405,12 @@ local function alternarTamanho(selfRef)
     selfRef.w = sz.w
     selfRef.h = sz.h
   end
-  pushOut(string.format("[SYS] Janela: %s (%dx%d)", sz.nome, sz.w, sz.h))
+  local salvou = salvarCfg(nitro, true)
+  pushOut(string.format("[SYS] Janela: %s (%dx%d)%s",
+    sz.nome, sz.w, sz.h, salvou and " (salvo)" or ""))
 end
+
+-- ================= VALIDADOR ESTATICO LUA (SEM LOAD / SEM ANTIVIRUS) =================
 
 local function limparErro()
   app.erroLinha = nil
@@ -371,22 +438,6 @@ local function pularParaErro(ln, msg, tipo)
   return ln
 end
 
-local function extrairErroLinha(errStr, nomeArq)
-  local s = tostring(errStr or "")
-  local ln = nil
-  if nomeArq and nomeArq ~= "" then
-    local esc = string.gsub(nomeArq, "([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
-    ln = tonumber(string.match(s, esc .. ":(%d+)"))
-  end
-  if not ln then ln = tonumber(string.match(s, ":(%d+):")) end
-  if not ln then ln = tonumber(string.match(s, "line (%d+)")) end
-  local msg = string.match(s, ":%d+:%s*(.+)$") or s
-  msg = string.gsub(msg, "[\r\n]+", " ")
-  return ln, msg
-end
-
--- ================= VALIDADOR ESTATICO LUA (FALLBACK SEM LOAD) =================
-
 local function validarCodigoLua(linhas)
   local pares = { ["("] = ")", ["["] = "]", ["{"] = "}" }
   local fechaParaAbre = { [")"] = "(", ["]"] = "[", ["}"] = "{" }
@@ -404,30 +455,18 @@ local function validarCodigoLua(linhas)
     while i <= n do
       if emBlocoCom then
         local fim = string.find(s, "]]", i, true)
-        if fim then
-          emBlocoCom = false
-          i = fim + 2
-        else
-          break
-        end
+        if fim then emBlocoCom = false; i = fim + 2 else break end
       elseif emLongStr then
         local fim = string.find(s, "]]", i, true)
-        if fim then
-          emLongStr = false
-          i = fim + 2
-        else
-          break
-        end
+        if fim then emLongStr = false; i = fim + 2 else break end
       else
         local rest = string.sub(s, i)
         if string.sub(rest, 1, 4) == "--[[" then
-          emBlocoCom = true
-          i = i + 4
+          emBlocoCom = true; i = i + 4
         elseif string.sub(rest, 1, 2) == "--" then
           break
         elseif string.sub(rest, 1, 2) == "[[" then
-          emLongStr = true
-          i = i + 2
+          emLongStr = true; i = i + 2
         else
           local ch = string.sub(s, i, i)
           if ch == "'" or ch == '"' then
@@ -435,14 +474,9 @@ local function validarCodigoLua(linhas)
             local fechou = false
             while j <= n do
               local cj = string.sub(s, j, j)
-              if cj == "\\" then
-                j = j + 2
-              elseif cj == ch then
-                fechou = true
-                break
-              else
-                j = j + 1
-              end
+              if cj == "\\" then j = j + 2
+              elseif cj == ch then fechou = true; break
+              else j = j + 1 end
             end
             if not fechou then
               return false, lnIdx, "String nao fechada (" .. ch .. ")"
@@ -462,9 +496,7 @@ local function validarCodigoLua(linhas)
             local tok = string.match(rest, "^[%a_][%w_]*")
             local prevCh = (i > 1) and string.sub(s, i - 1, i - 1) or ""
             local ehCampo = (prevCh == "." or prevCh == ":")
-            if tok == "body" and ehCampo then
-              temBody = true
-            end
+            if tok == "body" and ehCampo then temBody = true end
             if not ehCampo then
               if tok == "return" then
                 temReturn = true
@@ -474,11 +506,8 @@ local function validarCodigoLua(linhas)
                 pilhaBlk[#pilhaBlk + 1] = { tok = tok, ln = lnIdx }
                 esperaDo = true
               elseif tok == "do" then
-                if esperaDo then
-                  esperaDo = false
-                else
-                  pilhaBlk[#pilhaBlk + 1] = { tok = "do", ln = lnIdx }
-                end
+                if esperaDo then esperaDo = false
+                else pilhaBlk[#pilhaBlk + 1] = { tok = "do", ln = lnIdx } end
               elseif tok == "repeat" then
                 pilhaBlk[#pilhaBlk + 1] = { tok = "repeat", ln = lnIdx }
               elseif tok == "until" then
@@ -493,7 +522,7 @@ local function validarCodigoLua(linhas)
                   return false, lnIdx, "'end' sobrando (sem bloco aberto)"
                 end
                 if topo.tok == "repeat" then
-                  return false, lnIdx, "Esperado 'until' para fechar 'repeat' da linha " .. topo.ln
+                  return false, lnIdx, "Esperado 'until' p/ 'repeat' da linha " .. topo.ln
                 end
                 pilhaBlk[#pilhaBlk] = nil
               end
@@ -507,283 +536,241 @@ local function validarCodigoLua(linhas)
     end
   end
 
-  if emLongStr then
-    return false, #linhas, "String longa '[[' nao fechada"
-  end
+  if emLongStr then return false, #linhas, "String longa '[[' nao fechada" end
   if #pilhaDel > 0 then
     local d = pilhaDel[#pilhaDel]
-    return false, d.ln, "Falta fechar '" .. pares[d.ch] .. "' aberto na linha " .. d.ln
+    return false, d.ln, "Falta fechar '" .. pares[d.ch] .. "' da linha " .. d.ln
   end
   if #pilhaBlk > 0 then
     local b = pilhaBlk[#pilhaBlk]
     local fecha = (b.tok == "repeat") and "until" or "end"
-    return false, b.ln, "Falta '" .. fecha .. "' para fechar '" .. b.tok .. "' da linha " .. b.ln
+    return false, b.ln, "Falta '" .. fecha .. "' p/ '" .. b.tok .. "' da linha " .. b.ln
   end
-
   return true, nil, nil, { temBody = temBody, temReturn = temReturn }
 end
 
--- ================= EXECUCAO EM SANDBOX (RUN HIBRIDO) =================
-
-local function coletarResultados(ok, ...)
-  local n = select("#", ...)
-  local res = {}
-  for i = 1, n do
-    res[i] = select(i, ...)
-  end
-  return ok, n, res
-end
-
-local function compilarSandbox(codigo, nomeChunk, env)
-  if type(setfenv) == "function" and type(loadstring) == "function" then
-    local fn, err = loadstring(codigo, nomeChunk)
-    if not fn then return nil, err, true end
-    setfenv(fn, env)
-    return fn, nil, true
-  elseif type(load) == "function" then
-    local fn, err = load(codigo, nomeChunk, "t", env)
-    return fn, err, true
-  end
-  return nil, nil, false
-end
-
-local function criarSandbox(nitro, estadoRun)
-  local env = {
-    _VERSION = _VERSION,
-    assert = assert,
-    error = error,
-    ipairs = ipairs,
-    next = next,
-    pairs = pairs,
-    pcall = pcall,
-    xpcall = xpcall,
-    select = select,
-    tonumber = tonumber,
-    tostring = tostring,
-    type = type,
-    unpack = unpack or (table and table.unpack),
-    math = copiarTabela(math),
-    string = copiarTabela(string),
-    table = copiarTabela(table),
-  }
-
-  env.print = function(...)
-    if estadoRun.prints >= MAX_RUN_PRINTS then
-      if not estadoRun.truncado then
-        estadoRun.truncado = true
-        pushOut("[WARN] Limite de " .. MAX_RUN_PRINTS .. " prints atingido.")
-      end
-      return
-    end
-    local n = select("#", ...)
-    local partes = {}
-    for i = 1, n do
-      partes[i] = tostring(select(i, ...))
-    end
-    local msg = table.concat(partes, "  ")
-    if #msg > 240 then
-      msg = string.sub(msg, 1, 237) .. "..."
-    end
-    estadoRun.prints = estadoRun.prints + 1
-    pushOut("[RUN] " .. (msg ~= "" and msg or "(vazio)"))
-  end
-
-  env.nitro = {
-    colors = copiarTabela((nitro and nitro.colors) or {
-      bg = 0x121216, panel = 0x1A1A20, barbg = 0x0D0D11,
-      text = 0xF4F4F5, dim = 0x9CA3AF, accent = 0xA855F7,
-      ok = 0x22C55E, warn = 0xF59E0B, err = 0xEF4444,
-    }),
-    uptime = function() return agora(nitro) end,
-    put = function() end,
-    rect = function() end,
-    notify = function(msg)
-      env.print("[notify]", tostring(msg))
-    end,
-  }
-
-  env._G = env
-  return env
-end
-
 local function executarCodigo(nitro)
+  nitro = nitro or app._nitro
   limparErro()
-  local codigo = table.concat(app.linhas, "\n")
   local nomeArq = limparNome(app.arquivo)
-  local nomeChunk = "=" .. nomeArq
-  local estadoRun = { prints = 0, truncado = false }
-  local env = criarSandbox(nitro, estadoRun)
-
   local t0 = agora(nitro)
-  local fn, errComp, temCompilador = compilarSandbox(codigo, nomeChunk, env)
+  local okVal, lnErr, msgErr, info = validarCodigoLua(app.linhas)
+  app.ultimoMs = math.max(0, math.floor((agora(nitro) - t0) * 1000))
 
-  -- Fallback automatico quando a sandbox do Nitro OS bloqueia load/loadstring
-  if not temCompilador then
-    pushOut("[SYS] Validando " .. nomeArq .. " (sandbox sem load)...")
-    local okVal, lnErr, msgErr, info = validarCodigoLua(app.linhas)
-    local dt = agora(nitro) - t0
-    app.ultimoMs = math.max(0, math.floor(dt * 1000))
-
-    if not okVal then
-      pularParaErro(lnErr, msgErr, "sintaxe")
-      pushOut(string.format("[ERR] Ln %d: %s", lnErr or 1, tostring(msgErr)))
-      pushOut("[TIP] Toque em 'Fix Erro' ou [F] para a IA corrigir.")
-      avisar(nitro, "Erro na linha " .. tostring(lnErr or 1), "err")
-      return false
-    end
-
-    local resumo = (info.temBody and info.temReturn)
-      and "estrutura de App Nitro OK"
-      or "sintaxe Lua OK"
-    pushOut(string.format("[OK %dms] Validador: %s (%d linhas).", app.ultimoMs, resumo, #app.linhas))
-    pushOut("[TIP] Salve em /apps para rodar o app nativo no Nitro OS.")
-    avisar(nitro, "Sintaxe OK (" .. #app.linhas .. " linhas)", "ok")
-    return true
-  end
-
-  pushOut("[SYS] Executando " .. nomeArq .. " em sandbox...")
-  if not fn then
-    local ln, msg = extrairErroLinha(errComp, nomeArq)
-    local lnErr = pularParaErro(ln, msg, "sintaxe")
-    pushOut("[ERR] Sintaxe: " .. tostring(errComp))
-    pushOut("[TIP] Toque em 'Fix Erro' ou pressione [F] para a IA corrigir.")
-    avisar(nitro, lnErr and ("Erro sintaxe Ln " .. lnErr) or "Erro de sintaxe Lua", "err")
+  if not okVal then
+    pularParaErro(lnErr, msgErr, "sintaxe")
+    pushOut(string.format("[ERR] Ln %d: %s", lnErr or 1, tostring(msgErr)))
+    pushOut("[TIP] Toque em 'Fix Erro' ou [F] para a IA corrigir.")
+    avisar(nitro, "Erro Ln " .. tostring(lnErr or 1), "err")
     return false
   end
 
-  local hookAtivo = false
-  if type(debug) == "table" and type(debug.sethook) == "function" then
-    hookAtivo = pcall(debug.sethook, function()
-      pcall(debug.sethook)
-      error("Limite de instrucoes excedido (loop infinito)", 1)
-    end, "", MAX_RUN_OPS)
-  end
-
-  local okExec, nRet, rets = coletarResultados(pcall(fn))
-  if hookAtivo then
-    pcall(debug.sethook)
-  end
-
-  local dt = agora(nitro) - t0
-  app.ultimoMs = math.max(0, math.floor(dt * 1000))
-
-  if not okExec then
-    local ln, msg = extrairErroLinha(rets[1], nomeArq)
-    local lnErr = pularParaErro(ln, msg, "runtime")
-    pushOut("[ERR] Runtime: " .. tostring(rets[1]))
-    pushOut("[TIP] Toque em 'Fix Erro' ou pressione [F] para a IA corrigir.")
-    avisar(nitro, lnErr and ("Erro runtime Ln " .. lnErr) or "Erro ao executar Lua", "err")
-    return false
-  end
-
-  if nRet > 0 and rets[1] ~= nil then
-    local v1 = rets[1]
-    if type(v1) == "table" and (type(v1.body) == "function" or v1.title ~= nil) then
-      local flags = {}
-      if type(v1.body) == "function" then flags[#flags + 1] = "body" end
-      if type(v1.onKey) == "function" then flags[#flags + 1] = "onKey" end
-      if type(v1.onTouch) == "function" then flags[#flags + 1] = "onTouch" end
-      local infoFlags = (#flags > 0) and (" [" .. table.concat(flags, ",") .. "]") or ""
-      pushOut(string.format("[RET] App '%s'%s", tostring(v1.title or "sem titulo"), infoFlags))
-    else
-      local vals = {}
-      for i = 1, math.min(nRet, 4) do
-        vals[i] = tostring(rets[i])
-      end
-      pushOut("[RET] " .. table.concat(vals, ", "))
-    end
-  end
-
-  pushOut(string.format("[OK %dms] Execucao concluida (%d print%s).",
-    app.ultimoMs, estadoRun.prints, estadoRun.prints == 1 and "" or "s"))
-  avisar(nitro, "Run OK (" .. app.ultimoMs .. "ms)", "ok")
+  local resumo = (info.temBody and info.temReturn)
+    and "App Nitro valido"
+    or "Sintaxe Lua valida"
+  pushOut(string.format("[OK %dms] %s: %s (%d linhas).", app.ultimoMs, nomeArq, resumo, #app.linhas))
+  avisar(nitro, resumo, "ok")
   return true
 end
 
--- ================= ACOES DE IA E ARQUIVOS =================
+-- ================= ARQUIVOS (/Download e /apps com verificacao real) =================
+
+local function arquivoExiste(nitro, caminho)
+  if not nitro or type(nitro.readFile) ~= "function" then return false end
+  local okCall, conteudo = pcall(nitro.readFile, caminho)
+  return okCall and type(conteudo) == "string"
+end
+
+local function nomeLivreEmPasta(nitro, pasta, nomeBase)
+  local caminho = pasta .. "/" .. nomeBase
+  if not arquivoExiste(nitro, caminho) then
+    return nomeBase, false
+  end
+  local raiz = string.gsub(nomeBase, "%.lua$", "")
+  for i = 2, 99 do
+    local cand = string.format("%s_%d.lua", raiz, i)
+    if not arquivoExiste(nitro, pasta .. "/" .. cand) then
+      return cand, true
+    end
+  end
+  return nomeBase, true
+end
+
+local function salvarDownload(nitro)
+  nitro = nitro or app._nitro
+  local nome = limparNome(app.arquivo)
+  app.arquivo = nome
+  local caminho = "/Download/" .. nome
+  local texto = table.concat(app.linhas, "\n")
+  if #texto > MAX_FILE then
+    pushOut("[ERR] Arquivo maior que 64 KB.")
+    return false
+  end
+  if not nitro or type(nitro.writeFile) ~= "function" then
+    pushOut("[ERR] nitro.writeFile indisponivel.")
+    return false
+  end
+
+  local okCall, res, err = pcall(nitro.writeFile, caminho, texto)
+  if not okCall then
+    pushOut("[ERR] writeFile erro: " .. tostring(res))
+    avisar(nitro, "Falha ao salvar /Download", "err")
+    return false
+  end
+  if res == false or (res == nil and err ~= nil) then
+    pushOut("[ERR] Nao gravou " .. caminho .. ": " .. tostring(err or "negado"))
+    avisar(nitro, "Erro: " .. tostring(err or "negado"), "err")
+    return false
+  end
+
+  -- Confirma se realmente ficou gravado no disco
+  if type(nitro.readFile) == "function" then
+    local okR, lido = pcall(nitro.readFile, caminho)
+    if not okR or type(lido) ~= "string" then
+      pushOut("[ERR] writeFile retornou sem gravar " .. caminho)
+      return false
+    end
+  end
+
+  app.modificado = false
+  salvarCfg(nitro, true)
+  pushOut(string.format("[SAVE] Gravado em %s (%d B)", caminho, #texto))
+  avisar(nitro, "Salvo: /Download/" .. nome, "ok")
+  return true
+end
+
+local function salvarApps(nitro)
+  nitro = nitro or app._nitro
+  local nome = limparNome(app.arquivo)
+  app.arquivo = nome
+  local texto = table.concat(app.linhas, "\n")
+  if #texto > MAX_FILE then
+    pushOut("[ERR] Arquivo maior que 64 KB.")
+    return false
+  end
+  if not nitro or type(nitro.files) ~= "table" or type(nitro.files.create) ~= "function" then
+    pushOut("[ERR] nitro.files.create indisponivel.")
+    pushOut("[TIP] Use [S] p/ salvar em /Download e instale pelo Terminal.")
+    return false
+  end
+
+  -- nitro.files.create nunca sobrescreve: evita colisao automatica em /apps
+  local nomeAlvo, renomeado = nomeLivreEmPasta(nitro, "/apps", nome)
+  local caminho = "/apps/" .. nomeAlvo
+  if renomeado then
+    pushOut("[WARN] /apps/" .. nome .. " ja existe (API nao sobrescreve). Usando " .. nomeAlvo)
+  end
+
+  local okCall, res, err = pcall(nitro.files.create, caminho, texto)
+  if okCall and res ~= false and not (res == nil and err ~= nil) then
+    app.arquivo = nomeAlvo
+    app.modificado = false
+    salvarCfg(nitro, true)
+    pushOut(string.format("[SAVE] Criado %s (%d B)", caminho, #texto))
+    avisar(nitro, "Criado: " .. caminho, "ok")
+    return true
+  end
+
+  local motivo = okCall and tostring(err or "permissao negada ou caminho bloqueado") or tostring(res)
+  pushOut("[ERR] files.create(" .. caminho .. "): " .. motivo)
+
+  -- Se /apps/ for bloqueado pela API, tenta fallback em /Download para nao perder o codigo
+  if type(nitro.writeFile) == "function" then
+    local okDl, resDl = pcall(nitro.writeFile, "/Download/" .. nome, texto)
+    if okDl and resDl ~= false then
+      app.modificado = false
+      pushOut("[WARN] Salvo em /Download/" .. nome .. " como backup.")
+      pushOut("[TIP] No Terminal: cp /Download/" .. nome .. " /apps/" .. nome)
+      avisar(nitro, "Backup em /Download/" .. nome, "warn")
+      return false
+    end
+  end
+  avisar(nitro, "Falha ao criar em /apps", "err")
+  return false
+end
+
+local function carregarArquivo(nitro)
+  nitro = nitro or app._nitro
+  local nome = limparNome(app.arquivo)
+  app.arquivo = nome
+  if not nitro or type(nitro.readFile) ~= "function" then
+    pushOut("[ERR] nitro.readFile indisponivel.")
+    return false
+  end
+
+  local caminhos = { "/Download/" .. nome, "/apps/" .. nome }
+  for i = 1, #caminhos do
+    local okCall, txt = pcall(nitro.readFile, caminhos[i])
+    if okCall and type(txt) == "string" then
+      app.linhas = splitLinhas(txt)
+      app.cursorY = 1
+      app.scrollY = 0
+      app.modificado = false
+      limparErro()
+      salvarCfg(nitro, true)
+      pushOut(string.format("[LOAD] Carregado %s (%d B)", caminhos[i], #txt))
+      avisar(nitro, "Aberto: " .. nome, "ok")
+      return true
+    end
+  end
+
+  pushOut("[ERR] Nao encontrado em /Download/ nem /apps/: " .. nome)
+  return false
+end
+
+-- ================= ACOES DE IA (nitro.ia -> 127.0.0.1:8080/ia) =================
 
 local function trechoCodigoParaPrompt(maxLen, linhaFoco)
   local completo = table.concat(app.linhas, "\n")
-  if #completo <= maxLen then
-    return completo
-  end
+  if #completo <= maxLen then return completo end
   if not linhaFoco or linhaFoco < 1 or linhaFoco > #app.linhas then
     return string.sub(completo, 1, maxLen)
   end
-
   local ini, fim = linhaFoco, linhaFoco
   local total = #app.linhas
   local acc = #(app.linhas[linhaFoco] or "") + 24
-
   while (ini > 1 or fim < total) and acc < maxLen do
     local mudou = false
     if ini > 1 then
       local sz = #(app.linhas[ini - 1] or "") + 1
-      if acc + sz <= maxLen then
-        ini = ini - 1
-        acc = acc + sz
-        mudou = true
-      end
+      if acc + sz <= maxLen then ini = ini - 1; acc = acc + sz; mudou = true end
     end
     if fim < total then
       local sz = #(app.linhas[fim + 1] or "") + 1
-      if acc + sz <= maxLen then
-        fim = fim + 1
-        acc = acc + sz
-        mudou = true
-      end
+      if acc + sz <= maxLen then fim = fim + 1; acc = acc + sz; mudou = true end
     end
     if not mudou then break end
   end
-
   local partes = {}
-  if ini > 1 or fim < total then
-    partes[#partes + 1] = string.format("-- trecho linhas %d..%d", ini, fim)
-  end
-  for i = ini, fim do
-    partes[#partes + 1] = app.linhas[i] or ""
-  end
+  for i = ini, fim do partes[#partes + 1] = app.linhas[i] or "" end
   return string.sub(table.concat(partes, "\n"), 1, maxLen)
 end
 
 local function montarPrompt(comContextoErro)
   local base = ""
   if app.iaModo == "corrigir" then
-    local usarErro = (comContextoErro == true) or (app.erroMsg ~= nil)
-    if usarErro and app.erroMsg then
+    if (comContextoErro == true or app.erroMsg ~= nil) and app.erroMsg then
       local msgCurta = string.sub(tostring(app.erroMsg), 1, 160)
-      local tipoTxt = app.erroTipo and (" de " .. app.erroTipo) or ""
-      local cabecalho
-      if app.erroLinha then
-        cabecalho = string.format(
-          "Corrige o erro%s na linha %d (%s) neste Lua para Nitro OS. Retorne o codigo corrigido:\n",
-          tipoTxt, app.erroLinha, msgCurta
-        )
-      else
-        cabecalho = string.format(
-          "Corrige o erro%s (%s) neste Lua para Nitro OS. Retorne o codigo corrigido:\n",
-          tipoTxt, msgCurta
-        )
-      end
-      local disp = math.max(80, MAX_PROMPT - #cabecalho)
-      base = cabecalho .. trechoCodigoParaPrompt(disp, app.erroLinha)
+      local cab = app.erroLinha
+        and string.format("Corrige erro na linha %d (%s) neste Lua para Nitro OS:\n", app.erroLinha, msgCurta)
+        or string.format("Corrige erro (%s) neste Lua para Nitro OS:\n", msgCurta)
+      base = cab .. trechoCodigoParaPrompt(math.max(80, MAX_PROMPT - #cab), app.erroLinha)
     else
-      local cabecalho = "Corrige bugs e sandbox Nitro OS neste Lua:\n"
-      base = cabecalho .. trechoCodigoParaPrompt(MAX_PROMPT - #cabecalho, app.cursorY)
+      local cab = "Corrige bugs neste Lua para API nitro do Nitro OS:\n"
+      base = cab .. trechoCodigoParaPrompt(MAX_PROMPT - #cab, app.cursorY)
     end
   elseif app.iaModo == "explicar" then
-    local cabecalho = "Resume em 3 linhas o que este Lua faz:\n"
-    base = cabecalho .. trechoCodigoParaPrompt(MAX_PROMPT - #cabecalho, app.cursorY)
+    local cab = "Resume em 3 linhas o que este Lua faz:\n"
+    base = cab .. trechoCodigoParaPrompt(MAX_PROMPT - #cab, app.cursorY)
   else
     base = "Gera um app Lua curto para Nitro OS (API nitro):\n" .. app.prompt
   end
-  if #base > MAX_PROMPT then
-    base = string.sub(base, 1, MAX_PROMPT)
-  end
+  if #base > MAX_PROMPT then base = string.sub(base, 1, MAX_PROMPT) end
   return base
 end
 
 local function chamarIA(nitro, comContextoErro)
+  nitro = nitro or app._nitro
   if app.iaOcupado then
     pushOut("[WARN] 1 pedido por vez: aguarde a IA.")
     return
@@ -793,34 +780,28 @@ local function chamarIA(nitro, comContextoErro)
     return
   end
 
+  salvarCfg(nitro, true)
   app.iaOcupado = true
   local t0 = agora(nitro)
   local promptFinal = montarPrompt(comContextoErro)
-  if comContextoErro and app.erroLinha then
-    pushOut(string.format("[IA:fix] Corrigindo erro da Ln %d (%d chars)...", app.erroLinha, #promptFinal))
-  else
-    pushOut(string.format("[IA:%s] Enviando (%d chars)...", app.iaModo, #promptFinal))
-  end
+  pushOut(string.format("[IA:%s] Enviando (%d chars)...", app.iaModo, #promptFinal))
 
-  local ok, resp = pcall(nitro.ia, promptFinal)
-  local dt = agora(nitro) - t0
+  local okCall, resp, err = pcall(nitro.ia, promptFinal)
   app.iaOcupado = false
-  app.ultimoMs = math.max(0, math.floor(dt * 1000))
+  app.ultimoMs = math.max(0, math.floor((agora(nitro) - t0) * 1000))
 
-  if not ok then
-    pushOut("[ERR] Falha nitro.ia: " .. tostring(resp))
+  if not okCall or resp == nil or resp == false then
+    pushOut("[ERR] nitro.ia: " .. tostring(err or resp or "sem resposta"))
     avisar(nitro, "Erro na Nitro IA", "err")
     return
   end
 
-  resp = tostring(resp or "")
-  if #resp > 8192 then
-    resp = string.sub(resp, 1, 8192)
-  end
+  resp = tostring(resp)
+  if #resp > 8192 then resp = string.sub(resp, 1, 8192) end
   app.ultimaRespostaIA = resp
 
-  pushOut(string.format("[OK %dms] Resposta (%d bytes):", app.ultimoMs, #resp))
-  pushOut(string.sub(resp, 1, 320))
+  pushOut(string.format("[OK %dms] IA (%d bytes):", app.ultimoMs, #resp))
+  pushOut(string.sub(resp, 1, 280))
 
   if app.iaModo == "gerar" and #resp > 0 then
     app.linhas = splitLinhas(extrairCodigoIA(resp))
@@ -830,14 +811,14 @@ local function chamarIA(nitro, comContextoErro)
     limparErro()
     pushOut("[SYS] Codigo inserido no editor.")
   elseif app.iaModo == "corrigir" and #resp > 0 then
-    pushOut("[TIP] Toque em 'Aplicar Codigo' ou pressione [A] para aplicar.")
+    pushOut("[TIP] Toque em 'Aplicar Codigo' ou [A] para aplicar.")
   end
-  avisar(nitro, "IA respondeu em " .. app.ultimoMs .. "ms", "ok")
+  avisar(nitro, "IA OK (" .. app.ultimoMs .. "ms)", "ok")
 end
 
 local function corrigirErroComIA(nitro)
   if not app.erroMsg then
-    pushOut("[WARN] Nenhum erro do Run ativo para corrigir.")
+    pushOut("[WARN] Nenhum erro ativo para corrigir.")
     return
   end
   app.modoDigitar = "codigo"
@@ -856,69 +837,6 @@ local function aplicarRespostaIA()
   app.modificado = true
   limparErro()
   pushOut("[SYS] Resposta da IA aplicada ao editor.")
-end
-
-local function salvarDownload(nitro)
-  local nome = limparNome(app.arquivo)
-  local caminho = "/Download/" .. nome
-  local texto = table.concat(app.linhas, "\n")
-  if #texto > MAX_FILE then
-    pushOut("[ERR] Limite de 64 KB excedido.")
-    return
-  end
-  if not nitro or type(nitro.writeFile) ~= "function" then
-    pushOut("[ERR] nitro.writeFile indisponivel.")
-    return
-  end
-  local ok, err = pcall(nitro.writeFile, caminho, texto)
-  if ok then
-    app.modificado = false
-    pushOut("[SAVE] Gravado em " .. caminho)
-    avisar(nitro, "Salvo em /Download/" .. nome, "ok")
-  else
-    pushOut("[ERR] /Download: " .. tostring(err))
-  end
-end
-
-local function salvarApps(nitro)
-  local nome = limparNome(app.arquivo)
-  local caminho = "/apps/" .. nome
-  local texto = table.concat(app.linhas, "\n")
-  if #texto > MAX_FILE then
-    pushOut("[ERR] Limite de 64 KB excedido.")
-    return
-  end
-  if nitro and type(nitro.files) == "table" and type(nitro.files.create) == "function" then
-    local ok, err = pcall(nitro.files.create, caminho, texto)
-    if ok then
-      app.modificado = false
-      pushOut("[SAVE] Solicitado em " .. caminho .. " (permissao)")
-      avisar(nitro, "Salvar em /apps/" .. nome, "ok")
-      return
-    end
-    pushOut("[ERR] /apps: " .. tostring(err))
-  else
-    pushOut("[ERR] nitro.files.create indisponivel.")
-  end
-end
-
-local function carregarDownload(nitro)
-  local caminho = "/Download/" .. limparNome(app.arquivo)
-  if not nitro or type(nitro.readFile) ~= "function" then
-    pushOut("[ERR] nitro.readFile indisponivel.")
-    return
-  end
-  local ok, txt = pcall(nitro.readFile, caminho)
-  if ok and type(txt) == "string" then
-    app.linhas = splitLinhas(txt)
-    app.cursorY = 1
-    app.scrollY = 0
-    app.modificado = false
-    limparErro()
-    pushOut("[LOAD] Carregado " .. caminho)
-  else
-    pushOut("[ERR] Nao leu " .. caminho)
-  end
 end
 
 local function inserirNovaLinha()
@@ -941,8 +859,7 @@ local function removerLinhaAtual()
     limparErro()
     return
   end
-  if app.erroLinha == app.cursorY then
-    limparErro()
+  if app.erroLinha == app.cursorY then limparErro()
   elseif app.erroLinha and app.erroLinha > app.cursorY then
     app.erroLinha = app.erroLinha - 1
   end
@@ -959,11 +876,7 @@ end
 local function addHit(rx, ry, rw, rh, fn)
   if rw <= 0 or rh <= 0 then return end
   app._hits[#app._hits + 1] = {
-    x1 = rx,
-    y1 = ry,
-    x2 = rx + rw - 1,
-    y2 = ry + rh - 1,
-    fn = fn,
+    x1 = rx, y1 = ry, x2 = rx + rw - 1, y2 = ry + rh - 1, fn = fn,
   }
 end
 
@@ -975,86 +888,51 @@ local function drawBtn(nitro, ox, oy, rx, ry, w, label, fg, bg, fn)
 end
 
 local function desenharLinhaLua(nitro, x, y, maxW, linha, bg, T, comCursor)
-  local i = 1
-  local len = #linha
-  local col = 0
-  local prevPunct = ""
-
+  local i, len, col, prevPunct = 1, #linha, 0, ""
   while i <= len and col < maxW do
     local seg, cor
     local rest = string.sub(linha, i)
-
     if string.sub(rest, 1, 2) == "--" then
-      seg = rest
-      cor = T.synComment
-      prevPunct = ""
+      seg = rest; cor = T.synComment; prevPunct = ""
     else
       local c1 = string.sub(rest, 1, 1)
       if c1 == '"' or c1 == "'" then
         local j = 2
         while j <= #rest do
           local cj = string.sub(rest, j, j)
-          if cj == "\\" then
-            j = j + 2
-          elseif cj == c1 then
-            break
-          else
-            j = j + 1
-          end
+          if cj == "\\" then j = j + 2
+          elseif cj == c1 then break
+          else j = j + 1 end
         end
-        seg = string.sub(rest, 1, j)
-        cor = T.synStr
-        prevPunct = ""
+        seg = string.sub(rest, 1, j); cor = T.synStr; prevPunct = ""
       elseif string.match(c1, "%s") then
-        seg = string.match(rest, "^%s+")
-        cor = T.text
+        seg = string.match(rest, "^%s+"); cor = T.text
       elseif string.match(c1, "[%a_]") then
         seg = string.match(rest, "^[%a_][%w_]*")
         local after = string.sub(rest, #seg + 1)
-        if KW[seg] then
-          cor = T.synKw
-        elseif CONST[seg] then
-          cor = T.synConst
-        elseif BUILTIN[seg] then
-          cor = T.synApi
-        elseif string.match(after, "^%s*[%(%{]") or prevPunct == ":" then
-          cor = T.synFn
-        else
-          cor = T.text
-        end
+        if KW[seg] then cor = T.synKw
+        elseif CONST[seg] then cor = T.synConst
+        elseif BUILTIN[seg] then cor = T.synApi
+        elseif string.match(after, "^%s*[%(%{]") or prevPunct == ":" then cor = T.synFn
+        else cor = T.text end
         prevPunct = ""
       elseif string.match(c1, "%d") then
         seg = string.match(rest, "^0[xX]%x+") or string.match(rest, "^%d+%.?%d*")
-        cor = T.synNum
-        prevPunct = ""
+        cor = T.synNum; prevPunct = ""
       elseif string.find("()[]{}", c1, 1, true) then
-        seg = c1
-        cor = T.synPunct
-        prevPunct = c1
+        seg = c1; cor = T.synPunct; prevPunct = c1
       else
         local b = string.byte(rest, 1)
-        local step = 1
-        if b >= 240 then step = 4
-        elseif b >= 224 then step = 3
-        elseif b >= 192 then step = 2
-        end
-        seg = string.sub(rest, 1, step)
-        cor = T.synOp
-        prevPunct = seg
+        local step = (b >= 240 and 4) or (b >= 224 and 3) or (b >= 192 and 2) or 1
+        seg = string.sub(rest, 1, step); cor = T.synOp; prevPunct = seg
       end
     end
-
-    if not seg or #seg == 0 then
-      seg = string.sub(linha, i, i)
-      cor = T.text
-    end
-
+    if not seg or #seg == 0 then seg = string.sub(linha, i, i); cor = T.text end
     local drawSeg = usub(seg, maxW - col)
     nitro.put(x + col, y, drawSeg, cor, bg)
     col = col + ulen(drawSeg)
     i = i + #seg
   end
-
   if comCursor and col < maxW then
     nitro.put(x + col, y, "█", T.warn, bg)
   end
@@ -1063,39 +941,19 @@ end
 local function desenharLinhaOutput(nitro, x, y, maxW, linha, T)
   local tag, resto = string.match(linha, "^(%[[^%]]+%])%s*(.*)$")
   if tag then
-    local tagCor = T.accent
-    local tagBg = T.surface
-    local txtCor = T.text
-
+    local tagCor, tagBg, txtCor = T.accent, T.surface, T.text
     if string.find(tag, "ERR", 1, true) then
-      tagCor = T.white
-      tagBg = T.err
-      txtCor = T.err
+      tagCor, tagBg, txtCor = T.white, T.err, T.err
     elseif string.find(tag, "WARN", 1, true) then
-      tagCor = T.darkText
-      tagBg = T.warn
-      txtCor = T.warn
-    elseif string.find(tag, "RUN", 1, true) then
-      tagCor = T.darkText
-      tagBg = T.synFn
-      txtCor = T.white
-    elseif string.find(tag, "RET", 1, true) then
-      tagCor = T.white
-      tagBg = T.accent2
-      txtCor = T.text
-    elseif string.find(tag, "OK", 1, true) or string.find(tag, "SAVE", 1, true) or string.find(tag, "LOAD", 1, true) then
-      tagCor = T.darkText
-      tagBg = T.ok
-      txtCor = T.text
+      tagCor, tagBg, txtCor = T.darkText, T.warn, T.warn
+    elseif string.find(tag, "OK", 1, true) or string.find(tag, "SAVE", 1, true)
+        or string.find(tag, "LOAD", 1, true) or string.find(tag, "CFG", 1, true) then
+      tagCor, tagBg, txtCor = T.darkText, T.ok, T.text
     elseif string.find(tag, "IA:", 1, true) then
-      tagCor = T.white
-      tagBg = T.accent
+      tagCor, tagBg = T.white, T.accent
     elseif string.find(tag, "TIP", 1, true) then
-      tagCor = T.dim
-      tagBg = T.panel
-      txtCor = T.dim
+      tagCor, tagBg, txtCor = T.dim, T.panel, T.dim
     end
-
     local tagStr = " " .. tag .. " "
     local tagW = ulen(tagStr)
     if tagW < maxW then
@@ -1106,7 +964,6 @@ local function desenharLinhaOutput(nitro, x, y, maxW, linha, T)
       return
     end
   end
-
   nitro.put(x, y, "│ ", T.border, T.bgDeep)
   nitro.put(x + 2, y, usub(linha, math.max(0, maxW - 2)), T.text, T.bgDeep)
 end
@@ -1114,13 +971,15 @@ end
 -- ================= RENDERIZACAO PRINCIPAL =================
 
 function app:body(nitro)
+  app._nitro = nitro
+  carregarCfg(nitro, self)
+
   local T = tema(nitro)
   local ox = num(self.x, 0)
   local oy = num(self.y, 0)
   local w = math.max(44, num(self.w, app.w))
   local h = math.max(16, num(self.h, app.h))
 
-  app._nitro = nitro
   app._ox = ox
   app._oy = oy
   app._w = w
@@ -1141,7 +1000,6 @@ function app:body(nitro)
   local temErro = (app.erroMsg ~= nil)
   local selfRef = self
 
-  -- Fundo base
   nitro.rect(ox, oy, w, h, T.bg)
 
   -- ================= BARRA SUPERIOR (ry = 0) =================
@@ -1154,7 +1012,6 @@ function app:body(nitro)
     nitro.put(ox + 1, oy, "✦LUA+IA ", T.white, T.surface)
   end
 
-  -- Botoes responsivos alinhados a direita: [▶ Run] [⤢ Tela] [◐ Tema] [↓ Load] [✓ /DL] [★ /apps]
   local compact = (w < 60)
   local appsW = compact and 7 or 9
   local dlW   = compact and 5 or 7
@@ -1174,14 +1031,14 @@ function app:body(nitro)
     app.modoDigitar = "codigo"
     executarCodigo(n)
   end)
-  drawBtn(nitro, ox, oy, sizeX, 0, sizeW, (sizeW >= 7) and "⤢Tela" or "⤢", T.warn, T.surface, function()
-    alternarTamanho(selfRef)
+  drawBtn(nitro, ox, oy, sizeX, 0, sizeW, (sizeW >= 7) and "⤢Tela" or "⤢", T.warn, T.surface, function(n)
+    alternarTamanho(selfRef, n)
   end)
-  drawBtn(nitro, ox, oy, temaX, 0, temaW, (temaW >= 7) and "◐Tema" or "◐", T.accent2, T.surface, function()
-    trocarTema()
+  drawBtn(nitro, ox, oy, temaX, 0, temaW, (temaW >= 7) and "◐Tema" or "◐", T.accent2, T.surface, function(n)
+    trocarTema(n)
   end)
   drawBtn(nitro, ox, oy, loadX, 0, loadW, compact and "↓Ld" or "↓ Load", T.text, T.surface, function(n)
-    carregarDownload(n)
+    carregarArquivo(n)
   end)
   drawBtn(nitro, ox, oy, dlX, 0, dlW, compact and "✓/DL" or "✓ /DL", T.ok, T.surface, function(n)
     salvarDownload(n)
@@ -1190,7 +1047,6 @@ function app:body(nitro)
     salvarApps(n)
   end)
 
-  -- Aba editavel do arquivo
   local fileX = (brandW > 0) and (brandW + 1) or 1
   local fileW = math.max(8, runX - fileX - 1)
   local nomeAtivo = (app.modoDigitar == "nome")
@@ -1209,62 +1065,44 @@ function app:body(nitro)
 
   addHit(fileX, 0, fileW, 1, function()
     app.modoDigitar = "nome"
-    pushOut("[SYS] Editando nome do arquivo (Enter confirma).")
+    pushOut("[SYS] Editando nome do arquivo (Enter confirma e salva cfg).")
   end)
 
   -- ================= SUB-BARRA DE STATUS (ry = 1) =================
   nitro.rect(ox, oy + 1, w, 1, T.panel)
 
-  local modoTxt = " ● CODIGO "
-  local modoBg = T.accent
-  local modoFg = T.white
+  local modoTxt, modoBg, modoFg = " ● CODIGO ", T.accent, T.white
   if app.modoDigitar == "editar" then
-    modoTxt = " ✎ EDITAR "
-    modoBg = T.warn
-    modoFg = T.darkText
+    modoTxt, modoBg, modoFg = " ✎ EDITAR ", T.warn, T.darkText
   elseif app.modoDigitar == "prompt" then
-    modoTxt = " ✦ PROMPT "
-    modoBg = T.ok
-    modoFg = T.darkText
+    modoTxt, modoBg, modoFg = " ✦ PROMPT ", T.ok, T.darkText
   elseif app.modoDigitar == "nome" then
-    modoTxt = " ✎ ARQUIVO "
-    modoBg = T.accent2
-    modoFg = T.white
+    modoTxt, modoBg, modoFg = " ✎ ARQUIVO ", T.accent2, T.white
   elseif temErro then
-    modoTxt = " ✕ ERRO "
-    modoBg = T.err
-    modoFg = T.white
+    modoTxt, modoBg, modoFg = " ✕ ERRO ", T.err, T.white
   end
 
   local modoW = ulen(modoTxt)
   nitro.rect(ox + 1, oy + 1, modoW, 1, modoBg)
   nitro.put(ox + 1, oy + 1, modoTxt, modoFg, modoBg)
 
-  local delW = 5
-  local addW = 5
+  local delW, addW = 5, 5
   local delX = w - delW - 1
   local addX = delX - addW - 1
   local rightLimit = addX
 
-  -- Botao rapido "Fix Erro" aparece quando o Run detecta falha
   if temErro then
     local fixW = (w >= 56) and 12 or 7
-    local fixLabel = (fixW >= 12) and "✦ Fix Erro" or "✦ Fix"
     local fixX = addX - fixW - 1
-    local fixBg = app.iaOcupado and T.surface or T.warn
-    local fixFg = app.iaOcupado and T.dim or T.darkText
-    drawBtn(nitro, ox, oy, fixX, 1, fixW, fixLabel, fixFg, fixBg, function(n)
-      corrigirErroComIA(n)
-    end)
+    drawBtn(nitro, ox, oy, fixX, 1, fixW, (fixW >= 12) and "✦ Fix Erro" or "✦ Fix",
+      app.iaOcupado and T.dim or T.darkText, app.iaOcupado and T.surface or T.warn, function(n)
+        corrigirErroComIA(n)
+      end)
     rightLimit = fixX
   end
 
-  drawBtn(nitro, ox, oy, addX, 1, addW, "+Ln", T.ok, T.surface, function()
-    inserirNovaLinha()
-  end)
-  drawBtn(nitro, ox, oy, delX, 1, delW, "-Ln", T.err, T.surface, function()
-    removerLinhaAtual()
-  end)
+  drawBtn(nitro, ox, oy, addX, 1, addW, "+Ln", T.ok, T.surface, function() inserirNovaLinha() end)
+  drawBtn(nitro, ox, oy, delX, 1, delW, "-Ln", T.err, T.surface, function() removerLinhaAtual() end)
 
   local infoX = 2 + modoW
   local infoMax = math.max(0, rightLimit - infoX - 1)
@@ -1276,9 +1114,8 @@ function app:body(nitro)
       nitro.put(ox + infoX, oy + 1, usub(errBar, infoMax), T.err, T.panel)
     else
       local bytes = #table.concat(app.linhas, "\n")
-      local pct = math.floor((app.cursorY / math.max(1, #app.linhas)) * 100)
-      local infoStr = string.format(" Ln %d/%d (%d%%) │ %d B │ %s │ %dx%d │ [R] Run",
-        app.cursorY, #app.linhas, pct, bytes, T.nome, w, h)
+      local infoStr = string.format(" Ln %d/%d │ %d B │ %s │ [S]/DL [P]/apps",
+        app.cursorY, #app.linhas, bytes, T.nome)
       nitro.put(ox + infoX, oy + 1, usub(infoStr, infoMax), T.dim, T.panel)
     end
   end
@@ -1318,11 +1155,7 @@ function app:body(nitro)
       if gutBg ~= T.gutter then nitro.rect(ox, rowY, gutterW, 1, gutBg) end
       if rowBg ~= T.bg then nitro.rect(ox + gutterW, rowY, codeW - gutterW - 1, 1, rowBg) end
 
-      if sel or isErr then
-        nitro.put(ox, rowY, "┃", barCor, gutBg)
-      else
-        nitro.put(ox, rowY, " ", T.gutter, gutBg)
-      end
+      nitro.put(ox, rowY, (sel or isErr) and "┃" or " ", (sel or isErr) and barCor or T.gutter, gutBg)
       nitro.put(ox + 1, rowY, string.format("%3d ", idx), numCor, gutBg)
       nitro.put(ox + gutterW - 1, rowY, isErr and "✕" or "│", (sel or isErr) and barCor or T.border, gutBg)
 
@@ -1346,16 +1179,14 @@ function app:body(nitro)
     end
   end)
 
-  -- Scrollbar vertical com indicador de erro
+  -- Scrollbar vertical
   local sbRx = codeW - 1
   local totalL = math.max(1, #app.linhas)
   local thumbH = math.max(1, math.min(bodyH, math.floor((bodyH / totalL) * bodyH)))
   local maxScroll = math.max(1, totalL - bodyH)
   local thumbOff = math.floor((math.min(app.scrollY, maxScroll) / maxScroll) * (bodyH - thumbH))
-  local errSbRow = nil
-  if app.erroLinha and app.erroLinha >= 1 and app.erroLinha <= totalL then
-    errSbRow = math.min(bodyH - 1, math.floor(((app.erroLinha - 1) / totalL) * bodyH))
-  end
+  local errSbRow = (app.erroLinha and app.erroLinha >= 1 and app.erroLinha <= totalL)
+    and math.min(bodyH - 1, math.floor(((app.erroLinha - 1) / totalL) * bodyH)) or nil
 
   for i = 0, bodyH - 1 do
     local isThumb = (i >= thumbOff and i < thumbOff + thumbH)
@@ -1367,33 +1198,23 @@ function app:body(nitro)
   end
   addHit(sbRx, bodyY, 1, bodyH, function(_, _, ry)
     local mid = bodyY + math.floor(bodyH / 2)
-    if ry < mid then
-      app.scrollY = math.max(0, app.scrollY - 4)
-    else
-      app.scrollY = math.min(math.max(0, #app.linhas - bodyH), app.scrollY + 4)
-    end
+    if ry < mid then app.scrollY = math.max(0, app.scrollY - 4)
+    else app.scrollY = math.min(math.max(0, #app.linhas - bodyH), app.scrollY + 4) end
   end)
 
-  -- Divisoria vertical fina entre Editor e Painel IA
   for i = 0, bodyH - 1 do
     nitro.put(ox + sepX, oy + bodyY + i, "│", T.border, T.panel)
   end
 
   -- ================= PAINEL LATERAL DE IA (Direita) =================
   nitro.rect(ox + aiX, oy + bodyY, aiW, bodyH, T.panel)
-
-  -- Cabecalho do painel IA
   nitro.rect(ox + aiX, oy + bodyY, aiW, 1, T.bar)
   nitro.put(ox + aiX + 1, oy + bodyY, "✦ NITRO IA", T.accent2, T.bar)
+
   local stTxt = app.iaOcupado and "◈ BUSY" or "● LIVRE"
-  local stCor = app.iaOcupado and T.warn or T.ok
-  local stW = ulen(stTxt)
-  nitro.put(ox + aiX + aiW - stW - 1, oy + bodyY, stTxt, stCor, T.bar)
+  nitro.put(ox + aiX + aiW - ulen(stTxt) - 1, oy + bodyY, stTxt, app.iaOcupado and T.warn or T.ok, T.bar)
 
-  local innerX = aiX + 1
-  local innerW = aiW - 2
-
-  -- Abas segmentadas (Gerar | Fix | Expl)
+  local innerX, innerW = aiX + 1, aiW - 2
   nitro.rect(ox + innerX, oy + bodyY + 1, innerW, 1, T.bgDeep)
   local tabW = math.floor((innerW - 2) / 3)
   local modos = {
@@ -1406,21 +1227,18 @@ function app:body(nitro)
     local tx = innerX + (i - 1) * (tabW + 1)
     local tw = (i == 3) and (innerW - (tx - innerX)) or tabW
     local ativo = (app.iaModo == m.id)
-    local tBg = ativo and m.cor or T.bgDeep
-    local tFg = ativo and m.fg or T.dim
-    drawBtn(nitro, ox, oy, tx, bodyY + 1, tw, m.label, tFg, tBg, function()
+    drawBtn(nitro, ox, oy, tx, bodyY + 1, tw, m.label, ativo and m.fg or T.dim, ativo and m.cor or T.bgDeep, function(n)
       app.iaModo = m.id
+      salvarCfg(n, true)
       pushOut("[SYS] Modo IA: " .. m.id)
     end)
   end
 
-  -- Layout vertical adaptativo (aproveita janela grande com caixa de prompt mais alta)
   local pAtivo = (app.modoDigitar == "prompt")
   local hasFrame = (bodyH >= 10)
   local promptH = (bodyH >= 22) and 7 or ((bodyH >= 17) and 5 or ((bodyH >= 14) and 4 or ((bodyH >= 11) and 3 or 2)))
   local frameCor = pAtivo and T.ok or T.border
   local pBoxBg = pAtivo and T.bg or T.bgDeep
-
   local promptTopY = bodyY + 2
   local promptTextY = bodyY + 3
 
@@ -1431,9 +1249,7 @@ function app:body(nitro)
     nitro.put(ox + innerX, oy + promptTopY, "╭", frameCor, T.panel)
     nitro.put(ox + innerX + 1, oy + promptTopY, tituloP, pAtivo and T.ok or T.text, T.panel)
     local midX = innerX + 1 + ulen(tituloP)
-    if fill > 0 then
-      nitro.put(ox + midX, oy + promptTopY, string.rep("─", fill), frameCor, T.panel)
-    end
+    if fill > 0 then nitro.put(ox + midX, oy + promptTopY, string.rep("─", fill), frameCor, T.panel) end
     local cntX = midX + fill
     if cntX + ulen(cntStr) < innerX + innerW then
       nitro.put(ox + cntX, oy + promptTopY, cntStr, T.dim, T.panel)
@@ -1445,8 +1261,7 @@ function app:body(nitro)
 
   local pInnerW = hasFrame and math.max(6, innerW - 2) or innerW
   nitro.rect(ox + innerX, oy + promptTextY, innerW, promptH, pBoxBg)
-  local pTexto = app.prompt .. (pAtivo and "█" or "")
-  local pLinhas = wrapTexto(pTexto, pInnerW - 1, promptH)
+  local pLinhas = wrapTexto(app.prompt .. (pAtivo and "█" or ""), pInnerW - 1, promptH)
 
   for i = 1, promptH do
     local rowY = oy + promptTextY + i - 1
@@ -1463,8 +1278,8 @@ function app:body(nitro)
   end
 
   if hasFrame then
-    local botY = promptTextY + promptH
-    nitro.put(ox + innerX, oy + botY, "╰" .. string.rep("─", math.max(0, innerW - 2)) .. "╯", frameCor, T.panel)
+    nitro.put(ox + innerX, oy + promptTextY + promptH,
+      "╰" .. string.rep("─", math.max(0, innerW - 2)) .. "╯", frameCor, T.panel)
   end
 
   addHit(innerX, promptTopY, innerW, promptH + (hasFrame and 2 or 1), function()
@@ -1478,25 +1293,23 @@ function app:body(nitro)
   local applyY = sendY + (spacious and 2 or 1)
 
   if sendY < bodyY + bodyH then
-    local sendBg = app.iaOcupado and T.warn or T.accent
-    local sendFg = app.iaOcupado and T.darkText or T.white
-    local sendTxt = app.iaOcupado and "◈ Processando..." or "▶ Enviar para IA"
-    drawBtn(nitro, ox, oy, innerX, sendY, innerW, sendTxt, sendFg, sendBg, function(n)
-      app.modoDigitar = "codigo"
-      chamarIA(n, false)
-    end)
+    drawBtn(nitro, ox, oy, innerX, sendY, innerW,
+      app.iaOcupado and "◈ Processando..." or "▶ Enviar para IA",
+      app.iaOcupado and T.darkText or T.white,
+      app.iaOcupado and T.warn or T.accent, function(n)
+        app.modoDigitar = "codigo"
+        chamarIA(n, false)
+      end)
   end
 
   if applyY < bodyY + bodyH then
     local temResp = (app.ultimaRespostaIA ~= "")
-    local appBg = temResp and T.ok or T.surface
-    local appFg = temResp and T.darkText or T.dim
-    drawBtn(nitro, ox, oy, innerX, applyY, innerW, "✓ Aplicar Codigo", appFg, appBg, function()
-      aplicarRespostaIA()
-    end)
+    drawBtn(nitro, ox, oy, innerX, applyY, innerW, "✓ Aplicar Codigo",
+      temResp and T.darkText or T.dim, temResp and T.ok or T.surface, function()
+        aplicarRespostaIA()
+      end)
   end
 
-  -- Divisoria e legenda de atalhos
   local divY = applyY + 1
   local tipY = divY + 1
   if divY < bodyY + bodyH - 1 then
@@ -1505,21 +1318,19 @@ function app:body(nitro)
 
   local atalhos = {
     { "R", "Run",   "F", "FixErr" },
-    { "G", "Gerar", "K", "Fix"    },
-    { "A", "Aplic", "T", "Tema"   },
-    { "L", "Load",  "Z", "Janela" },
+    { "S", "/DL",   "P", "/apps"  },
+    { "L", "Load",  "A", "Aplic"  },
+    { "T", "Tema",  "Z", "Janela" },
   }
   local halfW = math.floor(innerW / 2)
   for i = 1, #atalhos do
     local ty = tipY + i - 1
     if ty < bodyY + bodyH then
       local a = atalhos[i]
-      local c1 = (a[1] == "R") and T.ok or T.accent
-      local c2 = (a[3] == "F" or a[3] == "Z") and T.warn or T.accent2
-      nitro.put(ox + innerX, oy + ty, a[1], c1, T.surface)
+      nitro.put(ox + innerX, oy + ty, a[1], T.ok, T.surface)
       nitro.put(ox + innerX + 2, oy + ty, usub(a[2], math.max(1, halfW - 2)), T.dim, T.panel)
       if halfW >= 8 then
-        nitro.put(ox + innerX + halfW, oy + ty, a[3], c2, T.surface)
+        nitro.put(ox + innerX + halfW, oy + ty, a[3], T.warn, T.surface)
         nitro.put(ox + innerX + halfW + 2, oy + ty, usub(a[4], math.max(1, innerW - halfW - 2)), T.dim, T.panel)
       end
     end
@@ -1533,17 +1344,15 @@ function app:body(nitro)
   nitro.rect(ox + 1, oy + outY, 10, 1, T.surface)
   nitro.put(ox + 1, oy + outY, " ▸ OUTPUT ", T.ok, T.surface)
 
-  local clrW = 8
-  local navW = 3
+  local clrW, navW = 8, 3
   local clrX = w - clrW - 1
   local dnX = clrX - navW - 1
   local upX = dnX - navW - 1
 
   local metaX = 12
   local metaMax = math.max(0, upX - metaX - 1)
-  local metaOut = string.format(" %dms │ %d logs ", app.ultimoMs, #app.output)
   if metaMax > 4 then
-    nitro.put(ox + metaX, oy + outY, usub(metaOut, metaMax), T.dim, T.bar)
+    nitro.put(ox + metaX, oy + outY, usub(string.format(" %dms │ %d logs ", app.ultimoMs, #app.output), metaMax), T.dim, T.bar)
   end
 
   local visOut = outH - 1
@@ -1559,34 +1368,25 @@ function app:body(nitro)
   end)
 
   for i = 1, visOut do
-    local idx = app.scrollOut + i
-    local linha = app.output[idx]
+    local linha = app.output[app.scrollOut + i]
     if not linha then break end
     desenharLinhaOutput(nitro, ox + 1, oy + outY + i, w - 2, linha, T)
   end
 
   addHit(0, outY + 1, w, visOut, function(_, _, ry, btn)
     local mid = outY + 1 + math.floor(visOut / 2)
-    if btn == 1 or ry < mid then
-      app.scrollOut = math.max(0, app.scrollOut - 1)
-    else
-      app.scrollOut = math.min(math.max(0, #app.output - visOut), app.scrollOut + 1)
-    end
+    if btn == 1 or ry < mid then app.scrollOut = math.max(0, app.scrollOut - 1)
+    else app.scrollOut = math.min(math.max(0, #app.output - visOut), app.scrollOut + 1) end
   end)
 end
 
 -- ================= EVENTOS DE TECLADO E TOQUE =================
 
 local function parseKeyArgs(self, a, b, c)
-  if isNitro(self) then
-    return self, num(a, 0), num(b, 0)
-  elseif type(self) == "number" then
-    return app._nitro, num(self, 0), num(a, 0)
-  elseif isNitro(a) then
-    return a, num(b, 0), num(c, 0)
-  elseif isNitro(c) then
-    return c, num(a, 0), num(b, 0)
-  end
+  if isNitro(self) then return self, num(a, 0), num(b, 0)
+  elseif type(self) == "number" then return app._nitro, num(self, 0), num(a, 0)
+  elseif isNitro(a) then return a, num(b, 0), num(c, 0)
+  elseif isNitro(c) then return c, num(a, 0), num(b, 0) end
   return app._nitro, num(a, 0), num(b, 0)
 end
 
@@ -1602,6 +1402,8 @@ function app:onKey(a, b, c)
     if ch == 13 then
       app.arquivo = limparNome(app.arquivo)
       app.modoDigitar = "codigo"
+      salvarCfg(nitro, true)
+      pushOut("[SYS] Arquivo alvo: " .. app.arquivo)
     elseif ch == 8 then
       app.arquivo = string.sub(app.arquivo, 1, -2)
     elseif ch >= 32 and ch <= 126 and #app.arquivo < 40 then
@@ -1636,43 +1438,26 @@ function app:onKey(a, b, c)
     return true
   end
 
-  if ch == 13 then
-    app.modoDigitar = "editar"
-  elseif ch == 43 then
-    inserirNovaLinha()
-  elseif (code == 211 or ch == 127) then
-    removerLinhaAtual()
-  elseif ch == 114 or ch == 82 then
-    executarCodigo(nitro)
-  elseif ch == 102 or ch == 70 then
-    corrigirErroComIA(nitro)
-  elseif ch == 103 or ch == 71 then
-    app.iaModo = "gerar"
-    chamarIA(nitro, false)
-  elseif ch == 107 or ch == 75 then
-    app.iaModo = "corrigir"
-    chamarIA(nitro, false)
-  elseif ch == 101 or ch == 69 then
-    app.iaModo = "explicar"
-    chamarIA(nitro, false)
-  elseif ch == 97 or ch == 65 then
-    aplicarRespostaIA()
-  elseif ch == 108 or ch == 76 then
-    carregarDownload(nitro)
-  elseif ch == 116 or ch == 84 then
-    trocarTema()
-  elseif ch == 122 or ch == 90 then
-    alternarTamanho(self)
+  if ch == 13 then app.modoDigitar = "editar"
+  elseif ch == 43 then inserirNovaLinha()
+  elseif code == 211 or ch == 127 then removerLinhaAtual()
+  elseif ch == 114 or ch == 82 then executarCodigo(nitro)
+  elseif ch == 102 or ch == 70 then corrigirErroComIA(nitro)
+  elseif ch == 115 or ch == 83 then salvarDownload(nitro)
+  elseif ch == 112 or ch == 80 then salvarApps(nitro)
+  elseif ch == 108 or ch == 76 then carregarArquivo(nitro)
+  elseif ch == 103 or ch == 71 then app.iaModo = "gerar"; chamarIA(nitro, false)
+  elseif ch == 107 or ch == 75 then app.iaModo = "corrigir"; chamarIA(nitro, false)
+  elseif ch == 101 or ch == 69 then app.iaModo = "explicar"; chamarIA(nitro, false)
+  elseif ch == 97 or ch == 65 then aplicarRespostaIA()
+  elseif ch == 116 or ch == 84 then trocarTema(nitro)
+  elseif ch == 122 or ch == 90 then alternarTamanho(self, nitro)
   elseif code == 200 and app.cursorY > 1 then
     app.cursorY = app.cursorY - 1
-    if app.cursorY <= app.scrollY then
-      app.scrollY = math.max(0, app.cursorY - 1)
-    end
+    if app.cursorY <= app.scrollY then app.scrollY = math.max(0, app.cursorY - 1) end
   elseif code == 208 and app.cursorY < #app.linhas then
     app.cursorY = app.cursorY + 1
-    if app.cursorY > app.scrollY + app._bodyH then
-      app.scrollY = app.cursorY - app._bodyH
-    end
+    if app.cursorY > app.scrollY + app._bodyH then app.scrollY = app.cursorY - app._bodyH end
   end
   return true
 end
@@ -1681,21 +1466,14 @@ local function parseTouchArgs(self, a, b, c, d)
   local nitro, x, y, btn
   if isNitro(self) then
     nitro = self
-    if isEvent(a) then
-      x, y, btn = a.x, a.y, a.btn or a.button or b
-    else
-      x, y, btn = a, b, c
-    end
+    if isEvent(a) then x, y, btn = a.x, a.y, a.btn or a.button or b
+    else x, y, btn = a, b, c end
   elseif type(self) == "number" then
-    nitro = app._nitro
-    x, y, btn = self, a, b
+    nitro, x, y, btn = app._nitro, self, a, b
   elseif isNitro(a) then
     nitro = a
-    if isEvent(b) then
-      x, y, btn = b.x, b.y, b.btn or b.button or c
-    else
-      x, y, btn = b, c, d
-    end
+    if isEvent(b) then x, y, btn = b.x, b.y, b.btn or b.button or c
+    else x, y, btn = b, c, d end
   elseif isEvent(a) then
     nitro = isNitro(b) and b or app._nitro
     x, y, btn = a.x, a.y, a.btn or a.button or c
@@ -1712,22 +1490,16 @@ local function toRelCoords(self, x, y)
   local w = (type(self) == "table" and not isNitro(self) and num(self.w, nil)) or app._w
   local h = (type(self) == "table" and not isNitro(self) and num(self.h, nil)) or app._h
 
-  if x == 0 or y == 0 then
-    app._coordMode = "rel0"
-  elseif x < ox or y < oy then
-    if app._coordMode ~= "rel0" then
-      app._coordMode = "rel1"
-    end
-  elseif x >= w or y >= h then
-    app._coordMode = "abs"
+  -- Primeiro tenta coordenadas absolutas da tela (padrao Nitro OS)
+  local ax, ay = x - ox, y - oy
+  if ax >= 0 and ax < w and ay >= 0 and ay < h then
+    return ax, ay
   end
-
-  if app._coordMode == "rel0" then
+  -- Fallback para coordenadas ja relativas a janela
+  if x >= 0 and x < w and y >= 0 and y < h then
     return x, y
-  elseif app._coordMode == "rel1" then
-    return x - 1, y - 1
   end
-  return x - ox, y - oy
+  return ax, ay
 end
 
 function app:onTouch(a, b, c, d)
@@ -1735,7 +1507,7 @@ function app:onTouch(a, b, c, d)
   if not x or not y then return false end
 
   local rx, ry = toRelCoords(self, x, y)
-  app._lastTouch = string.format("raw(%d,%d) -> rel(%d,%d) mode=%s", x, y, rx, ry, tostring(app._coordMode or "abs"))
+  app._lastTouch = string.format("raw(%d,%d) -> rel(%d,%d)", x, y, rx, ry)
 
   for i = #app._hits, 1, -1 do
     local hit = app._hits[i]
@@ -1749,41 +1521,31 @@ function app:onTouch(a, b, c, d)
   return false
 end
 
--- ================= COMANDOS =================
+-- ================= COMANDOS DE TERMINAL =================
 
 app.commands = {
   open = function(nome)
     app.arquivo = limparNome(nome)
+    salvarCfg(app._nitro, true)
     return "Arquivo alvo: " .. app.arquivo
   end,
   run = function()
     local ok = executarCodigo(app._nitro)
-    return ok and "Validacao/Run OK" or ("Erro" .. (app.erroLinha and (" na linha " .. app.erroLinha) or ""))
+    return ok and "Sintaxe OK" or ("Erro Ln " .. tostring(app.erroLinha or "?"))
   end,
-  fixerro = function()
-    if not app.erroMsg then return "Nenhum erro ativo" end
-    corrigirErroComIA(app._nitro)
-    return "Fix Erro enviado para IA"
+  save = function()
+    return salvarDownload(app._nitro) and ("Salvo /Download/" .. app.arquivo) or "Falha ao salvar /Download"
   end,
   tema = function()
-    trocarTema()
-    return "Tema ativo: " .. TEMAS[app.temaIdx].nome
+    trocarTema(app._nitro)
+    return "Tema: " .. TEMAS[app.temaIdx].nome
   end,
-  size = function()
-    alternarTamanho(app)
-    local sz = TAMANHOS[app.sizeIdx]
-    return string.format("Janela: %s (%dx%d)", sz.nome, sz.w, sz.h)
-  end,
-  out = function()
-    return app.output[#app.output] or "Sem output"
-  end,
-  clear = function()
-    app.output = { "[SYS] Output limpo." }
-    app.scrollOut = 0
-    return "Output limpo"
+  cfg = function()
+    local ok = salvarCfg(app._nitro, false)
+    return ok and ("Config salva em /cfg/" .. CFG_ID) or "Erro ao salvar cfg"
   end,
   debug = function()
-    return "Touch: " .. app._lastTouch .. string.format(" | win(%d,%d %dx%d) hits=%d", app._ox, app._oy, app._w, app._h, #app._hits)
+    return "Touch: " .. app._lastTouch .. string.format(" | win(%d,%d %dx%d)", app._ox, app._oy, app._w, app._h)
   end,
 }
 
